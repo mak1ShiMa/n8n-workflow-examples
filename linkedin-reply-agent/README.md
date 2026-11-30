@@ -1,4 +1,4 @@
-# LinkedIn Reply Agent (classify, RAG draft, human approval)
+# Reply triage agent (classify, RAG draft, human approval)
 
 Handles replies to LinkedIn outreach. Every reply is classified and the CRM is updated. Replies that need an answer get two AI drafts, and a person approves or edits one in Slack before anything is sent.
 
@@ -31,19 +31,19 @@ flowchart TD
 ## How it works
 
 - **Classification:** a Claude call labels each reply as positive, negative, neutral, later or referred. Each label maps to a contact stage update in Apollo, or a sheet log for neutral replies.
-- **Routing:** a code node maps the sender to an SDR group, a Slack channel and a Slack user to mention. Unknown senders fall back to a shared channel.
+- **Routing:** a code node maps the sender to a team, a Slack channel and a Slack user to mention. Unknown senders fall back to a shared channel. The Text Classifier then decides between the AI path and four human-escalation reasons.
 - **Draft agent:** an AI agent with a vector knowledge base (Supabase, Cohere reranker), web search (Tavily) and Postgres chat memory returns a structured output with two drafts: one from the knowledge base, one from web search.
 - **Human in the loop:** Slack send-and-wait shows both drafts in a form. The reviewer edits, picks one, scores both and approves or declines. Nothing is sent before approval.
-- **Feedback:** scores and edit comments go to a Google Sheet. Approved text is sent through the HeyReach account of the matching group.
+- **Feedback:** scores and edit comments go to a Google Sheet. Approved text is sent through the HeyReach account of the matching team.
 
 ## Credentials needed
 
-Anthropic, OpenAI (embeddings), Supabase, Postgres, Cohere, Tavily, Google Sheets, Slack, an Apollo API key (header auth) and one HeyReach API key per group (header auth).
+Anthropic, OpenAI (embeddings), Supabase, Postgres, Cohere, Tavily, Google Sheets, Slack, an Apollo API key (header auth) and one HeyReach API key per team (header auth).
 
 ## Setup notes
 
 - Webhook path is `linkedin-reply`. Point your HeyReach reply webhook at it.
 - Replace the `YOUR_...` placeholders: Apollo stage IDs, Google Sheet IDs, Slack channel and user IDs.
-- SDR names in the code nodes are placeholders (`sdr a1`). Put your real sender names there, lowercase.
-- The AI path expects a Postgres table with reply rules and a chat memory table, and a Supabase knowledge base you populate yourself.
-- Groups A to F are an example. Remove or add branches in the Switch nodes to match your team.
+- Sender names in the code nodes are placeholders (`sender a1`). Put your real sender names there, lowercase.
+- The AI path expects a Postgres table `reply_rules` (`team_name`, `rules_text`), the standard n8n chat memory table `n8n_chat_histories`, and a Supabase knowledge base you populate yourself.
+- Two teams (A and B) are included as an example. Add a branch to each Switch node, plus HeyReach send and history nodes, for every extra team.
