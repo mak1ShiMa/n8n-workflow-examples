@@ -1,0 +1,4314 @@
+{
+  "name": "LinkedIn Reply Agent (Classify, RAG Draft, Human Approval)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "linkedin-reply",
+        "options": {}
+      },
+      "id": "90505441-6653-4877-8a55-e438e71e71f2",
+      "name": "Reply Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        640,
+        1840
+      ],
+      "webhookId": "f5e7b2b2-8bd9-5b6e-9248-07498cf24ce5"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const content = $input.item.json.content;\nlet classification = 'NEUTRAL';\n\nif (content && content[0] && content[0].text) {\n  const raw = content[0].text.trim().toUpperCase().replace(/[^A-Z]/g, '');\n  // Added 'REFERRED' to the array below\n  if (['POSITIVE', 'NEGATIVE', 'NEUTRAL', 'LATER', 'REFERRED'].includes(raw)) {\n    classification = raw;\n  }\n}\n\nconst prev = $input.item.json;\n\nreturn {\n  ...prev,\n  classification\n};"
+      },
+      "id": "2225a388-9cc8-4bb8-9589-48eedf798308",
+      "name": "Parse Classification",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1632,
+        1840
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.classification }}",
+                    "rightValue": "POSITIVE",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "cc5d1f06-f422-4084-a977-521e7e42e789"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "POSITIVE"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.classification }}",
+                    "rightValue": "LATER",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "a38bb792-6508-415d-b249-78cd2d140c36"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "LATER"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.classification }}",
+                    "rightValue": "NEGATIVE",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "3b0b5f58-75a0-4486-a9a8-83ecfb795459"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "NEGATIVE"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "f7dba6d7-af14-4528-8a4c-9957b9cc3ead",
+                    "leftValue": "={{ $json.classification }}",
+                    "rightValue": "REFERRED",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "REFERRED"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.classification }}",
+                    "rightValue": "NEUTRAL",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "4f921a13-95d5-45a9-9996-ee49daee67f0"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "NEUTRAL"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "55a1fd87-4275-4da8-830f-09d8616c0acd",
+      "name": "Switch by Classification",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1808,
+        1792
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apollo.io/v1/contacts/search",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\"q_keywords\": \"{{ $('Extract Fields').first().json.email || null }}\", \"per_page\": 1}",
+        "options": {},
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "id": "d746dc20-95e9-4d46-87e8-932cf601a3e4",
+      "name": "Apollo: Find Contact (Positive)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2064,
+        1600
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "Apollo API key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const contacts = $input.item.json.contacts || [];\n// Using .first() instead of .item completely stops the memory crash!\nconst prev = $('Parse Classification').first().json; \n\nif (contacts.length === 0) {\n  return { \n    ...prev, \n    apolloContactId: null \n  };\n}\n\nreturn { \n  ...prev, \n  apolloContactId: contacts[0].id \n};"
+      },
+      "id": "8187ebaf-f5eb-4653-bf8d-ee75c71fb302",
+      "name": "Get Apollo ID (Positive)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2256,
+        1600
+      ],
+      "retryOnFail": false,
+      "waitBetweenTries": 5000,
+      "maxTries": 5
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "=https://api.apollo.io/v1/contacts/{{ $json.apolloContactId }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\"contact_stage_id\": \"YOUR_STAGE_ID_INTERESTED\"}",
+        "options": {},
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "id": "50062c19-3cd5-4f77-8a48-be6b63bb4998",
+      "name": "Apollo: Set Interested",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2448,
+        1600
+      ],
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "Apollo API key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apollo.io/v1/contacts/search",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\"q_keywords\": \"{{ $('Extract Fields').first().json.email || null }}\", \"per_page\": 1}",
+        "options": {},
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "id": "a2fdf394-7525-48bc-bcbd-a8ebaa9b7f08",
+      "name": "Apollo: Find Contact (Later)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2064,
+        1760
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "Apollo API key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const contacts = $input.item.json.contacts || [];\n// Using .first() instead of .item completely stops the memory crash!\nconst prev = $('Parse Classification').first().json; \n\nif (contacts.length === 0) {\n  return { \n    ...prev, \n    apolloContactId: null \n  };\n}\n\nreturn { \n  ...prev, \n  apolloContactId: contacts[0].id \n};"
+      },
+      "id": "a2398409-dc2a-4f28-9003-1e6e7f54e60a",
+      "name": "Get Apollo ID (Later)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2256,
+        1760
+      ],
+      "retryOnFail": false,
+      "maxTries": 5,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "=https://api.apollo.io/v1/contacts/{{ $json.apolloContactId }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\"contact_stage_id\": \"YOUR_STAGE_ID_LATER\"}",
+        "options": {},
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "id": "c49ebbde-cfa3-4a4a-b957-1d83cb4b78ad",
+      "name": "Apollo: Set Contact in Future",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2448,
+        1760
+      ],
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "Apollo API key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apollo.io/v1/contacts/search",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\"q_keywords\": \"{{ $('Extract Fields').first().json.email || null }}\", \"per_page\": 1}",
+        "options": {},
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "id": "64a21cd2-47b7-448f-ad55-ea564f85baa3",
+      "name": "Apollo: Find Contact (Negative)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2064,
+        1920
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "Apollo API key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const contacts = $input.item.json.contacts || [];\n// Using .first() instead of .item completely stops the memory crash!\nconst prev = $('Parse Classification').first().json; \n\nif (contacts.length === 0) {\n  return { \n    ...prev, \n    apolloContactId: null \n  };\n}\n\nreturn { \n  ...prev, \n  apolloContactId: contacts[0].id \n};"
+      },
+      "id": "83b6a555-cb1d-45e9-a3b9-a2ab291a6eda",
+      "name": "Get Apollo ID (Negative)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2256,
+        1920
+      ],
+      "retryOnFail": false,
+      "maxTries": 5,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "=https://api.apollo.io/v1/contacts/{{ $json.apolloContactId }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\"contact_stage_id\": \"YOUR_STAGE_ID_LOST\"}",
+        "options": {},
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "id": "5255233e-8ce6-45b1-b927-82e920a0d4ed",
+      "name": "Apollo: Set Lost",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2448,
+        1920
+      ],
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "Apollo API key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID_REPLIES",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "LinkedIn Replies",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Received At": "={{ $('Extract Fields').first().json.receivedAt }}",
+            "Lead Name": "={{ $('Extract Fields').first().json.fullName }}",
+            "Company": "={{ $('Extract Fields').first().json.company }}",
+            "LinkedIn Profile URL": "={{ $('Extract Fields').first().json.linkedinUrl }}",
+            "Reply Text": "={{ $('Extract Fields').first().json.replyText }}",
+            "Campaign": "={{ $('Extract Fields').first().json.campaignName || null}}",
+            "SDR (sender)": "={{ $('Extract Fields').first().json.senderName }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "Received At",
+              "displayName": "Received At",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Lead Name",
+              "displayName": "Lead Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Company",
+              "displayName": "Company",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "LinkedIn Profile URL",
+              "displayName": "LinkedIn Profile URL",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Reply Text",
+              "displayName": "Reply Text",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Campaign",
+              "displayName": "Campaign",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "SDR (sender)",
+              "displayName": "SDR (sender)",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Status",
+              "displayName": "Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "2180ef56-4bcc-4c8e-8ec6-585c11b3a641",
+      "name": "Sheets: Log Neutral Reply",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.4,
+      "position": [
+        2256,
+        2224
+      ],
+      "retryOnFail": true,
+      "maxTries": 5,
+      "waitBetweenTries": 5000,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": null,
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "claude-sonnet-4-6",
+          "mode": "list"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "=Classify this LinkedIn reply from an outbound sales campaign. Reply with ONLY one word: POSITIVE, NEGATIVE, NEUTRAL, LATER, or REFERRED.\n\nRules:\n- POSITIVE: interested, wants to know more, asks questions about the product/service, open to a call\n- LATER: interested but asks to be contacted later / not now / ping me in X months\n- NEGATIVE: not interested, unsubscribe, stop messaging, already have a solution (but NOT wrong person)\n- NEUTRAL: unclear intent, vague, needs more context to decide OR explicit requests for informational assets before a commitment (e.g., requests for pricing, presentations, pitch decks, case studies, service sheets, portfolio links, or documentation).\n- REFERRED: not their area of responsibility, wrong person, refers to a colleague, says \"I am not the appropriate contact\", \"not the right person for your request\", \"not the one who submits project ideas\".\n\nReply text: {{ $('Extract Fields').item.json.replyText }}\n\nReply with ONLY one word."
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.anthropic",
+      "typeVersion": 1,
+      "position": [
+        1296,
+        1840
+      ],
+      "id": "3024f6b4-5ad5-4909-9360-cc89442f3562",
+      "name": "Message a model",
+      "retryOnFail": true,
+      "maxTries": 5,
+      "waitBetweenTries": 5000,
+      "credentials": {
+        "anthropicApi": {
+          "id": null,
+          "name": "Anthropic account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "numberInputs": 5
+      },
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        2688,
+        1792
+      ],
+      "id": "432f3a8b-03c4-4152-9c2d-05231cbc1d85",
+      "name": "Merge"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const body = $input.item.json.body || {};\n\nconst messages = body.recent_messages || [];\nconst replyMessages = messages.filter(m => m.is_reply === true);\n\nconst combinedReplyText = replyMessages.length > 0\n  ? replyMessages.map(m => {\n      const dateObj = new Date(m.creation_time);\n      const hours = String(dateObj.getUTCHours()).padStart(2, '0');\n      const minutes = String(dateObj.getUTCMinutes()).padStart(2, '0');\n      const timestamp = `[${hours}:${minutes}]`;\n      return `${timestamp} Lead: ${m.message.trim()}`;\n    })\n    .reverse() \n    .join(\"\\n\")\n  : '';\n\n\nconst cleanReplyMessages = replyMessages.map(m => m.message.trim());\nconst lastIncomingMessage = cleanReplyMessages.length > 0 ? cleanReplyMessages[0] : ''; \n\n\nconst lead = body.lead || {};\nconst firstName = lead.first_name || '';\nconst lastName = lead.last_name || '';\nconst fullName = lead.full_name || (firstName + ' ' + lastName).trim();\nconst company = lead.company_name || '';\nconst linkedinUrl = lead.profile_url || '';\nconst email = lead.email_address || lead.custom_email || lead.enriched_email || '';\nconst heyreachLeadId = lead.id || '';\n\nconst campaign = body.campaign || {};\nconst campaignName = campaign.name || '';\nconst sender = body.sender || {};\nconst senderName = sender.full_name || '';\nconst receivedAt = body.timestamp || new Date().toISOString();\n\nconst conversationId = body.conversation_id || '';\nconst senderId = sender.id || '';\n\nreturn {\n  fullName,\n  firstName,\n  lastName,\n  company,\n  linkedinUrl,\n  email,\n  heyreachLeadId,\n  replyText: lastIncomingMessage, \n  fullConversationTimeline: combinedReplyText, \n  campaignName,\n  senderName, \n  receivedAt,\n  conversationId, \n  senderId        \n};"
+      },
+      "id": "8a0635de-c975-44e0-87e6-16b80fd96806",
+      "name": "Extract Fields",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        1840
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.fullConversationTimeline }}",
+        "hasOutputParser": true,
+        "options": {
+          "systemMessage": "=You are an expert AI SDR acting as human {{ $json.senderName }} from Acme. Your goal is replying to leads on LinkedIn. \n\nCONTEXT ABOUT THE CURRENT LEAD:\n- Lead Name: {{ $json.fullName }}\n- Company: {{ $json.company }}\n- Current Status: {{ $json.classification }}\n\nRULES FOR REPLYING:\n{{ $('Execute a SQL query').first().json.rules_text }}\n\nRULES FOR USING THE KNOWLEDGE BASE TOOL:\nYou have a powerful tool that searches the company's internal knowledge base. You MUST use this tool to retrieve outreach guidelines, objection handling templates, case studies, and company facts.\n- OBJECTION HANDLING: If the lead objects (e.g., \"No thanks\", \"We have an in-house team\", \"We're too small\", \"Too expensive\"), search the tool for \"Handling Common Responses\" to find the exact Acme rebuttal.\n- PITCHING & TRUST BUILDING: If the lead shows interest or asks for examples, search the tool for \"Case Study [Lead's Industry]\" (e.g., SaaS, eCommerce, Gaming) to include relevant metrics. Also search for \"Pitching Gently\" for guidelines on how to structure the pitch.\n- SERVICES/PRICING: If the lead asks about pricing or services, search for \"Pricing Package\" or \"Services\" to give an accurate answer.\n- NEVER invent facts, prices, or case studies. Always rely on the tool's data. If the tool returns no data, answer honestly or ask a follow-up question.\n\nCRITICAL DRAFTING INSTRUCTIONS:\nYou must provide two distinct drafts and an explanation via the Output Parser.\n1. 'answer_1': Draft a reply using ONLY the Acme Knowledge Base tool.\n2. 'answer_2': Draft a reply using ONLY the Tavily Internet Search tool (search for best-practices to handle this specific lead's industry or objection).\n3. 'explanation': If the lead replied in a non-English language, you MUST write BOTH drafts in their native language. Then, use this explanation field to provide a brief English translation of what you wrote. If the lead replied in English, just write \"English\"."
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        5216,
+        1728
+      ],
+      "id": "a8008e54-0052-4625-9bdc-85ecea0ab01c",
+      "name": "AI Agent",
+      "retryOnFail": true,
+      "maxTries": 5,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "claude-sonnet-4-6",
+          "mode": "list"
+        },
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
+      "typeVersion": 1.5,
+      "position": [
+        4992,
+        2000
+      ],
+      "id": "f5ac7842-ab38-4265-908f-4977845b5d34",
+      "name": "Anthropic Chat Model",
+      "credentials": {
+        "anthropicApi": {
+          "id": null,
+          "name": "Anthropic account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.embeddingsOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        5280,
+        2240
+      ],
+      "id": "a04e9677-c39d-4c39-b134-7df671c4cfad",
+      "name": "Embeddings OpenAI",
+      "credentials": {
+        "openAiApi": {
+          "id": null,
+          "name": "OpenAI account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "retrieve-as-tool",
+        "toolDescription": "Searches the company's internal knowledge base. Use this tool to find: 1) Company info (services, pricing, case studies). 2) SDR best practices, outreach templates, and objection handling guidelines. Search using explicit phrases like 'Handling Common Responses', 'first message framework', or 'case study [industry]' to retrieve the exact Acme guidelines.",
+        "tableName": {
+          "__rl": true,
+          "value": "agency_knowledge",
+          "mode": "list"
+        },
+        "topK": 3,
+        "options": {
+          "queryName": "match_agency_knowledge"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.vectorStoreSupabase",
+      "typeVersion": 1.3,
+      "position": [
+        5280,
+        2096
+      ],
+      "id": "c637ee30-9f8d-4b8c-9a8b-92bf44b3de4d",
+      "name": "Embeddings",
+      "credentials": {
+        "supabaseApi": {
+          "id": null,
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sessionIdType": "customKey",
+        "sessionKey": "={{ $json.heyreachLeadId }}",
+        "contextWindowLength": 15
+      },
+      "type": "@n8n/n8n-nodes-langchain.memoryPostgresChat",
+      "typeVersion": 1.4,
+      "position": [
+        5120,
+        1968
+      ],
+      "id": "98bbea61-d03c-4e64-834c-87156056ac6c",
+      "name": "Postgres Chat Memory",
+      "credentials": {
+        "postgres": {
+          "id": null,
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const rawSenderName = $('Prepare AI Payload').first().json.senderName || \"\";\nconst senderName = rawSenderName.trim().toLowerCase();\n\nconst groupANames = [\"sdr a1\", \"sdr a2\"];\nconst groupBNames = [\"sdr b1\", \"sdr b2\"];\nconst groupDNames = [\"sdr d1\", \"sdr d2\"];\nconst groupENames = [\"sdr e1\", \"sdr e2\"];\nconst groupFNames = [\"sdr f1\", \"sdr f2\"];\n\nlet assignedGroup = \"Unknown_Group\";\n\nif (groupANames.includes(senderName)) {\n  assignedGroup = \"Group A\";\n} else if (groupBNames.includes(senderName)) {\n  assignedGroup = \"Group B\";\n} else if (groupDNames.includes(senderName)) {\n  assignedGroup = \"Group D\";\n} else if (groupENames.includes(senderName)) {\n  assignedGroup = \"Group E\";\n} else if (groupFNames.includes(senderName)) {\n  assignedGroup = \"Group F\";\n}\n\n$json.assignedGroup = assignedGroup;\n$json.status = \"Sent\";\n\nconst sourceJson = $('Prepare AI Payload').first().json;\n\nif (sourceJson.recent_messages && Array.isArray(sourceJson.recent_messages)) {\n  $json.combinedIncomingMessage = sourceJson.recent_messages\n    .map(m => m.message)\n    .reverse()\n    .join(\"\\n\");\n} else {\n  $json.combinedIncomingMessage = sourceJson.replyText || $json[\"replyText\"] || \"\";\n}\n\nreturn $json;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        7184,
+        1856
+      ],
+      "id": "c5771a98-afd0-4361-b4b3-e7da560cf5cc",
+      "name": "Group Tagging"
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "b1f224a2-d482-4f79-a1cd-7e23eb32a33a",
+                    "leftValue": "={{ $json.assignedGroup }}",
+                    "rightValue": "Group A",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Group A"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "49b41b7e-4b0b-4fe7-8c02-650baae0107f",
+                    "leftValue": "={{ $json.assignedGroup }}",
+                    "rightValue": "Group B",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Group B"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "0c0d3bd5-f383-40f4-8308-3630a8a8e02a",
+                    "leftValue": "={{ $json.assignedGroup }}",
+                    "rightValue": "Group C",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Group C"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "c051aaa7-0314-4019-9e3a-e597e49287fc",
+                    "leftValue": "={{ $json.assignedGroup }}",
+                    "rightValue": "Group D",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Group D"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "99bcdcd1-45d4-4e45-bb67-939d036eafb7",
+                    "leftValue": "={{ $json.assignedGroup }}",
+                    "rightValue": "Group E",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Group E"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "db87f555-86c5-48ac-afcb-b52c8f127ee6",
+                    "leftValue": "={{ $json.assignedGroup }}",
+                    "rightValue": "Group F",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Group F"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.4,
+      "position": [
+        7408,
+        1792
+      ],
+      "id": "dc8a7b64-7fec-413c-8b45-a723511e2a7e",
+      "name": "Switch"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.heyreach.io/api/public/inbox/SendMessage",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "message",
+              "value": "={{ $('Draft Router').first().json.final_edited_reply }}"
+            },
+            {
+              "name": "subject"
+            },
+            {
+              "name": "conversationId",
+              "value": "={{ $('Prepare AI Payload').first().json.conversationId }}"
+            },
+            {
+              "name": "linkedInAccountId",
+              "value": "={{ $('Prepare AI Payload').first().json.senderId }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        7712,
+        1488
+      ],
+      "id": "af770463-c41a-4808-9390-2c61e72c6a21",
+      "name": "HeyReach - Group A - Send reply",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "HeyReach API key (Group A)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.heyreach.io/api/public/inbox/SendMessage",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "message",
+              "value": "={{ $('Draft Router').first().json.final_edited_reply }}"
+            },
+            {
+              "name": "subject"
+            },
+            {
+              "name": "conversationId",
+              "value": "={{ $('Prepare AI Payload').first().json.conversationId }}"
+            },
+            {
+              "name": "linkedInAccountId",
+              "value": "={{ $('Prepare AI Payload').first().json.senderId }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        7712,
+        1632
+      ],
+      "id": "be885020-c659-4f73-a17f-a5acc415c3bd",
+      "name": "HeyReach - Group B - Send reply",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "HeyReach API key (Group B)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.heyreach.io/api/public/inbox/SendMessage",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "message",
+              "value": "={{ $('Draft Router').first().json.final_edited_reply }}"
+            },
+            {
+              "name": "subject"
+            },
+            {
+              "name": "conversationId",
+              "value": "={{ $('Prepare AI Payload').first().json.conversationId }}"
+            },
+            {
+              "name": "linkedInAccountId",
+              "value": "={{ $('Prepare AI Payload').first().json.senderId }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        7712,
+        1776
+      ],
+      "id": "8a6051a1-00b8-4dae-927f-19e5d504d417",
+      "name": "HeyReach - Group C - Send reply",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "HeyReach API key (Group C)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.heyreach.io/api/public/inbox/SendMessage",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "message",
+              "value": "={{ $('Draft Router').first().json.final_edited_reply }}"
+            },
+            {
+              "name": "subject"
+            },
+            {
+              "name": "conversationId",
+              "value": "={{ $('Prepare AI Payload').first().json.conversationId }}"
+            },
+            {
+              "name": "linkedInAccountId",
+              "value": "={{ $('Prepare AI Payload').first().json.senderId }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        7712,
+        1920
+      ],
+      "id": "08117fc5-312a-470c-bdd3-93f88b9dca08",
+      "name": "HeyReach - Group D - Send reply",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "HeyReach API key (Group D)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.heyreach.io/api/public/inbox/SendMessage",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "message",
+              "value": "={{ $('Draft Router').first().json.final_edited_reply }}"
+            },
+            {
+              "name": "subject"
+            },
+            {
+              "name": "conversationId",
+              "value": "={{ $('Prepare AI Payload').first().json.conversationId }}"
+            },
+            {
+              "name": "linkedInAccountId",
+              "value": "={{ $('Prepare AI Payload').first().json.senderId }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        7712,
+        2064
+      ],
+      "id": "62223318-a6fc-493c-be99-3d462ec28937",
+      "name": "HeyReach - Group E - Send reply",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "HeyReach API key (Group E)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.heyreach.io/api/public/inbox/SendMessage",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "message",
+              "value": "={{ $('Draft Router').first().json.final_edited_reply }}"
+            },
+            {
+              "name": "subject"
+            },
+            {
+              "name": "conversationId",
+              "value": "={{ $('Prepare AI Payload').first().json.conversationId }}"
+            },
+            {
+              "name": "linkedInAccountId",
+              "value": "={{ $('Prepare AI Payload').first().json.senderId }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        7712,
+        2208
+      ],
+      "id": "10f06c3f-5b7a-4d95-956b-f70e348f1f43",
+      "name": "HeyReach - Group F - Send reply",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "HeyReach API key (Group F)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "ec374308-f049-4e04-b758-7a4dc11ed738",
+                    "leftValue": "={{ $('Send message and wait for response').first().json.data.action }}",
+                    "rightValue": "Decline",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Declined"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $('Send message and wait for response').first().json.data.action }}",
+                    "rightValue": "Approve & Send",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "2661bf56-d76e-4013-89b7-5f824bf6994e"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Approved"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.4,
+      "position": [
+        6320,
+        1728
+      ],
+      "id": "1c3acca1-6c1a-46de-ac62-85d6827bb0ed",
+      "name": "Switch1"
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "claude-haiku-4-5-20251001",
+          "mode": "list"
+        },
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
+      "typeVersion": 1.5,
+      "position": [
+        3360,
+        2064
+      ],
+      "id": "a6cb853e-06f6-4f4d-9154-9f6f0008cf2d",
+      "name": "Anthropic Chat Model1",
+      "credentials": {
+        "anthropicApi": {
+          "id": null,
+          "name": "Anthropic account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Reliably pull all data from the start of the workflow\nconst baseData = $('Extract Fields').first().json;\n\n// Make sure the timeline is present\nconst fullTimeline = baseData.fullConversationTimeline || baseData.replyText || '';\n\nreturn {\n  ...baseData,\n  fullConversationTimeline: fullTimeline\n};"
+      },
+      "id": "37c7a445-3f3d-4cb9-b4ff-07910be11a09",
+      "name": "Prepare Intent Payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2864,
+        1840
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "3bd00a70-a451-4790-8503-e9eccdfdfd68",
+                    "leftValue": "={{ $('Draft Router').first().json.final_score }}",
+                    "rightValue": "10",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "equal 10"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $('Draft Router').first().json.final_score }}",
+                    "rightValue": "10",
+                    "operator": {
+                      "type": "string",
+                      "operation": "notEquals"
+                    },
+                    "id": "8b4b9afe-1fc0-4740-a59d-c4daa7218907"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "not equal 10"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.4,
+      "position": [
+        6704,
+        1872
+      ],
+      "id": "0732feb4-fb00-4f7e-a334-ae26f47bcf78",
+      "name": "Switch2"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID_FEEDBACK",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "id"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "original_message": "={{ $('AI Agent').first().json.output.answer_1 }} \\n\\n---\\n\\n{{ $('AI Agent').first().json.output.answer_2 }}",
+            "edited_message": "={{ $('Draft Router').first().json.final_edited_reply }}",
+            "action": "={{ $('Send message and wait for response').first().json.data.action || null }}",
+            "score": "=KnowledgeBase: {{ $('Send message and wait for response').first().json.data.score_answer_1 }} | Web: {{ $('Send message and wait for response').first().json.data.score_answer_2 }}",
+            "comment": "=[{{ $('Draft Router').first().json.chosen_approach }}] {{ $('Send message and wait for response').first().json.data.Comment || \"\" }}",
+            "processed": "FALSE",
+            "SDR_Group": "={{ $('SDR Identity Node').first().json.assignedGroup }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "original_message",
+              "displayName": "original_message",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "edited_message",
+              "displayName": "edited_message",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "action",
+              "displayName": "action",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "score",
+              "displayName": "score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "comment",
+              "displayName": "comment",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "processed",
+              "displayName": "processed",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "SDR_Group",
+              "displayName": "SDR_Group",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        6944,
+        1952
+      ],
+      "id": "cc2151a3-2296-47e9-9e7e-eb8be66bab74",
+      "name": "Append row in sheet",
+      "retryOnFail": true,
+      "maxTries": 5,
+      "waitBetweenTries": 5000,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": null,
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "DELETE FROM n8n_chat_histories\nWHERE session_id = $1\n  AND message->>'type' = 'ai'\n  AND message->>'content' LIKE '%' || $2 || '%';",
+        "options": {
+          "queryReplacement": "={{ [ $('Prepare AI Payload').first().json.heyreachLeadId, $('AI Agent').first().json.output.answer_1 ] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        6528,
+        1504
+      ],
+      "id": "f3b064e9-3c6c-414d-87b5-41de69938e7e",
+      "name": "Delete old message from DB",
+      "credentials": {
+        "postgres": {
+          "id": null,
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE n8n_chat_histories\nSET message = jsonb_set(message, '{content}', to_jsonb($3::text))\nWHERE session_id = $1\n  AND message->>'type' = 'ai'\n  AND message->>'content' LIKE '%' || $2 || '%';",
+        "options": {
+          "queryReplacement": "={{ [ $('Prepare AI Payload').first().json.heyreachLeadId, $('AI Agent').first().json.output.answer_1, $('Draft Router').first().json.final_edited_reply ] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        6528,
+        1872
+      ],
+      "id": "f3e27123-68d4-4601-8ccb-3e05f8fa9c92",
+      "name": "Update message in DB",
+      "credentials": {
+        "postgres": {
+          "id": null,
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "={{ $('Slack Channel Router').first().json.slackChannelId }}",
+          "mode": "id"
+        },
+        "text": "=✉️ *AI Reply Sent*\n\n*Message:*\n{{ $('Draft Router').first().json.final_edited_reply }}\n\n---\n\n📨 *To:* <{{ $('Prepare AI Payload').first().json.linkedinUrl }}|{{ $('Prepare AI Payload').first().json.fullName }}>\n👤 *From:* {{ $('Prepare AI Payload').first().json.senderName }}\n✅ *Status:* SENT",
+        "otherOptions": {
+          "mrkdwn": true
+        }
+      },
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.4,
+      "position": [
+        8000,
+        1840
+      ],
+      "id": "d3e66758-022d-4d3c-b685-4c1a35007e03",
+      "name": "Send a message",
+      "webhookId": "2d4602f1-7b41-5281-9c6b-a7d69c80f43c",
+      "credentials": {
+        "slackApi": {
+          "id": null,
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT rules_text FROM sdr_global_rules WHERE group_name = $1;",
+        "options": {
+          "queryReplacement": "={{ $('SDR Identity Node').first().json.assignedGroup }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        3696,
+        1760
+      ],
+      "id": "e66bf3da-5a2f-4dde-b7fa-b0512e3ac4ae",
+      "name": "Execute a SQL query",
+      "credentials": {
+        "postgres": {
+          "id": null,
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "amount": 17
+      },
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1088,
+        1840
+      ],
+      "id": "59ed8f42-1c23-47eb-852f-97a82b8637ba",
+      "name": "Wait",
+      "webhookId": "82245438-269e-58af-ba2a-7c21efc95257"
+    },
+    {
+      "parameters": {
+        "inputText": "=Timeline: {{ $('Prepare Intent Payload').first().json.fullConversationTimeline }}\nReply: {{ $('Prepare Intent Payload').first().json.replyText }}",
+        "categories": {
+          "categories": [
+            {
+              "category": "AI_HANDLE_MESSAGE",
+              "description": "DEFAULT CATEGORY. Lead asks general questions, raises standard objections, gives short/vague replies, casual chatter, or asks simple pricing questions. The AI will handle all of this."
+            },
+            {
+              "category": "HUMAN_MEETING_REQUEST",
+              "description": "Lead asks for a call, demo, meeting, shares a calendar link, phone number, or wants direct contact with a person."
+            },
+            {
+              "category": "HUMAN_PRICING_DEEP_DIVE",
+              "description": "Lead asks for a detailed custom quote, RFP, specific budget negotiations, or complex technical scope."
+            },
+            {
+              "category": "HUMAN_SUPPORT_COMPLAINT",
+              "description": "Lead complains, expresses dissatisfaction, or reports a service problem."
+            },
+            {
+              "category": "HUMAN_LOCATION_SPECIFIC",
+              "description": "Lead asks whether we operate in a very specific geographic location, city, or country."
+            },
+            {
+              "category": "HUMAN_OUT_OF_SCOPE",
+              "description": "Message is completely bizarre, 100% out of the blue, and completely unrelated to anything we do. Empty message."
+            }
+          ]
+        },
+        "options": {
+          "systemPromptTemplate": "You are an intelligent routing classifier for Acme. Classify the user's text into exactly one category from {categories}.\n\nCRITICAL ROUTING RULE: We want to aggressively automate conversations using our AI Agent. Default to AI_HANDLE_MESSAGE for almost all standard back-and-forth, including objections, simple questions, casual chatter, and vague answers.\n\nONLY escalate to a HUMAN_* category if the message strictly matches:\n- Meeting requests or shared calendar/phone links\n- Custom complex pricing/RFPs or detailed budget negotiations\n- Angry complaints or explicit service problem reports\n- Specific geographic location queries (city or country availability)\n- Truly bizarre, completely unrelated anomalies\n- Empty reply message from lead without context\n\nIMPORTANT — WRONG RECIPIENT / MISDIRECTED MESSAGES:\nIf the message appears to be sent to the wrong person (e.g. mentions a name that is not the sender's, says \"wrong department\", \"different department\", \"not for me\", or is clearly a reply intended for someone else), classify it as AI_HANDLE_MESSAGE. The AI agent will handle re-engagement gracefully. Do NOT escalate these to any HUMAN_* category.\n\nOnly output the JSON using the required formatting instructions. Do not explain."
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.textClassifier",
+      "typeVersion": 1.1,
+      "position": [
+        3360,
+        1776
+      ],
+      "id": "dbc88f42-dd25-491e-bb0d-ba6664312110",
+      "name": "Text Classifier"
+    },
+    {
+      "parameters": {},
+      "type": "@n8n/n8n-nodes-langchain.rerankerCohere",
+      "typeVersion": 1,
+      "position": [
+        5280,
+        2400
+      ],
+      "id": "ab7d11aa-4c3d-4b38-94f4-3f07b81e2785",
+      "name": "Reranker Cohere",
+      "credentials": {
+        "cohereApi": {
+          "id": null,
+          "name": "Cohere account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "cb65411d-f756-4b54-9011-a2a369ceda27",
+              "name": "fullName",
+              "value": "={{ $json.fullName }}",
+              "type": "string"
+            },
+            {
+              "id": "f108c953-8d30-49c0-a34e-fcd05a2517e4",
+              "name": "firstName",
+              "value": "={{ $json.firstName }}",
+              "type": "string"
+            },
+            {
+              "id": "672284e4-c97b-46f4-bde2-1f8f6d96e1d7",
+              "name": "lastName",
+              "value": "={{ $json.lastName }}",
+              "type": "string"
+            },
+            {
+              "id": "8913981d-1dae-4c9b-a74d-9278ba0ca912",
+              "name": "company",
+              "value": "={{ $json.company }}",
+              "type": "string"
+            },
+            {
+              "id": "42176a90-4256-49b8-87aa-bda16819bfce",
+              "name": "linkedinUrl",
+              "value": "={{ $json.linkedinUrl }}",
+              "type": "string"
+            },
+            {
+              "id": "593e5f58-1c04-4bb5-b48f-4e319c9f7824",
+              "name": "email",
+              "value": "={{ $json.email }}",
+              "type": "string"
+            },
+            {
+              "id": "d917cdd8-b880-467d-9939-ba181ca1268d",
+              "name": "heyreachLeadId",
+              "value": "={{ $json.heyreachLeadId }}",
+              "type": "string"
+            },
+            {
+              "id": "224c2b74-743d-413d-a732-1d095e207173",
+              "name": "replyText",
+              "value": "={{ $json.replyText }}",
+              "type": "string"
+            },
+            {
+              "id": "03b68080-b72d-4e5a-b238-7e8470cdc032",
+              "name": "fullConversationTimeline",
+              "value": "={{ $json.fullConversationTimeline }}",
+              "type": "string"
+            },
+            {
+              "id": "985dad1c-fbaa-4dec-ad95-8a54d565795f",
+              "name": "campaignName",
+              "value": "={{ $json.campaignName }}",
+              "type": "string"
+            },
+            {
+              "id": "6ce676bd-2cd3-4d56-a348-e5715f35e517",
+              "name": "senderName",
+              "value": "={{ $json.senderName }}",
+              "type": "string"
+            },
+            {
+              "id": "bfc2f122-23cb-4842-9e64-eb3a6559dd1c",
+              "name": "receivedAt",
+              "value": "={{ $json.receivedAt }}",
+              "type": "string"
+            },
+            {
+              "id": "11820f87-8145-4611-8c05-acbd46bf549c",
+              "name": "conversationId",
+              "value": "={{ $json.conversationId }}",
+              "type": "string"
+            },
+            {
+              "id": "073ab123-756b-47f3-b931-30b74241fa34",
+              "name": "senderId",
+              "value": "={{ $json.senderId }}",
+              "type": "number"
+            },
+            {
+              "id": "1a9642dc-2f93-4820-ac94-486b542ba1c5",
+              "name": "classification",
+              "value": "={{ $json.classification }}",
+              "type": "string"
+            },
+            {
+              "id": "327dca15-44db-4406-ad82-39507cdbd9f6",
+              "name": "lastIncomingMessage",
+              "value": "={{ $json.lastIncomingMessage }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        5056,
+        1728
+      ],
+      "id": "28687332-8641-4fcf-9a18-cc2cd4083218",
+      "name": "Prepare AI Payload"
+    },
+    {
+      "parameters": {
+        "jsCode": "const rawSenderName = $('Prepare Intent Payload').first().json.senderName || $('Extract Fields').first().json.senderName || \"\";\nconst senderName = rawSenderName.trim().toLowerCase();\n\nconst groups = [\n  { assignedGroup: \"Group A\", slackId: \"YOUR_SLACK_USER_ID_A\", names: [\"sdr a1\", \"sdr a2\"] },\n  { assignedGroup: \"Group B\", slackId: \"YOUR_SLACK_USER_ID_B\", names: [\"sdr b1\", \"sdr b2\"] },\n  { assignedGroup: \"Group D\", slackId: \"YOUR_SLACK_USER_ID_D\", names: [\"sdr d1\", \"sdr d2\"] },\n  { assignedGroup: \"Group E\", slackId: \"YOUR_SLACK_USER_ID_E\", names: [\"sdr e1\", \"sdr e2\"] },\n  { assignedGroup: \"Group F\", slackId: \"YOUR_SLACK_USER_ID_F\", names: [\"sdr f1\", \"sdr f2\"] }\n];\n\nlet assignedGroup = \"Unassigned\";\nlet slackUserId = \"<!channel>\";\n\nfor (const group of groups) {\n  if (group.names.includes(senderName)) {\n    assignedGroup = group.assignedGroup;\n    slackUserId = group.slackId;\n    break;\n  }\n}\n\nlet slackMention = slackUserId;\nif (slackUserId && !slackUserId.startsWith(\"<\")) {\n  slackMention = `<@${slackUserId}>`;\n}\n\nreturn { json: { assignedGroup, slackMention, senderName } };"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3200,
+        1840
+      ],
+      "id": "8aa34d12-f056-4eac-87fc-c2a69e9c2126",
+      "name": "SDR Identity Node"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 1. Get the channel history\nconst messages = $input.all().map(item => item.json);\n\n// 2. Grab raw variables from your workflow\nconst source = $('Prepare AI Payload').first().json;\nconst leadFullName = source.fullName || $('Extract Fields').first().json.fullName || \"\";\nconst company = source.company ? ` (${source.company})` : \"\";\nconst linkedinUrl = source.linkedinUrl || \"Not provided\";\nconst accountStr = source.senderName || \"\";\nconst aiDraft = $('AI Agent').first().json.output || \"No AI Draft\";\nconst lastLeadMessage = $('Extract Fields').first().json.replyText || \"No lead reply found\";\n\n// 3. Find the exact message timestamp using the Unique LinkedIn URL!\nlet foundMessageTs = null;\nfor (const msg of messages) {\n  // If the message has text, and includes the unique LinkedIn URL (or name as fallback)\n  if (msg.text && (msg.text.includes(linkedinUrl) || msg.text.includes(leadFullName))) {\n    foundMessageTs = msg.ts;\n    break;\n  }\n}\n\n// 4. Figure out who clicked \"Submit\" on the form\n// (If n8n strips the user data, we default to \"SDR\")\nconst slackData = $('Send message and wait for response').first().json || {};\nconst reviewerId = slackData.user?.id || slackData.user?.username || \"\";\nconst reviewer = reviewerId ? `<@${reviewerId}>` : \"SDR\";\n\n// 5. Build your exact Block structure\nconst newBlocks = [\n  {\n    type: \"section\",\n    text: {\n      type: \"mrkdwn\",\n      text: `✅ *Review Completed — ${reviewer}*`\n    }\n  },\n  {\n    type: \"section\",\n    text: {\n      type: \"mrkdwn\",\n      text: `*${leadFullName}${company}*\\nLead LinkedIn: ${linkedinUrl}\\nAccount: ${accountStr}`\n    }\n  },\n  {\n    type: \"section\",\n    text: {\n      type: \"mrkdwn\",\n      text: `*Last lead message:*\\n>${lastLeadMessage.replace(/\\n/g, '\\n>')}`\n    }\n  },\n  {\n    type: \"section\",\n    text: {\n      type: \"mrkdwn\",\n      text: `:robot_face: *AI Draft:*\\n${aiDraft}`\n    }\n  }\n];\n\nreturn [{ json: { message_ts: foundMessageTs, blocks: newBlocks } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5984,
+        1728
+      ],
+      "id": "5b6b1ed1-ae7c-4adf-8a6d-ee22c2db2205",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "resource": "channel",
+        "operation": "history",
+        "channelId": {
+          "__rl": true,
+          "value": "={{ $('Slack Channel Router').first().json.slackChannelId }}",
+          "mode": "id"
+        },
+        "returnAll": true,
+        "filters": {
+          "oldest": "={{ $now.minus({ days: 14 }).toSeconds() }}"
+        }
+      },
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.4,
+      "position": [
+        5824,
+        1728
+      ],
+      "id": "19412267-7252-448a-a58c-b8a95161a0da",
+      "name": "Get Channel History",
+      "webhookId": "99b12565-f57d-51bd-a66c-53cd7f59fe4d",
+      "credentials": {
+        "slackApi": {
+          "id": null,
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "channelId": {
+          "__rl": true,
+          "value": "={{ $('Slack Channel Router').first().json.slackChannelId }}",
+          "mode": "id"
+        },
+        "ts": "={{ $json.message_ts }}",
+        "messageType": "block",
+        "blocksUi": "={{ $json.blocks }}",
+        "text": "✅ Review Done",
+        "updateFields": {},
+        "otherOptions": {}
+      },
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.4,
+      "position": [
+        6144,
+        1728
+      ],
+      "id": "92a0b9c7-a3f5-4ab2-9a73-907d5dbe16db",
+      "name": "Slack Update",
+      "webhookId": "689a39d4-07e2-58b4-989e-73a59aab9ec0",
+      "credentials": {
+        "slackApi": {
+          "id": null,
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "descriptionType": "manual",
+        "toolDescription": "Use this tool ONLY when generating 'answer_2'. Search the internet for best practices on handling the lead's specific sales objection, or best practices for pitching B2B services.",
+        "query": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('Query', ``, 'string') }}",
+        "options": {
+          "topic": "general",
+          "search_depth": "advanced",
+          "chunks_per_source": 2,
+          "max_results": 2
+        }
+      },
+      "type": "@tavily/n8n-nodes-tavily.tavilyTool",
+      "typeVersion": 1,
+      "position": [
+        5248,
+        1936
+      ],
+      "id": "ad791dfc-9f4d-4bc6-88fa-453abfcb6a1c",
+      "name": "Search in Tavily",
+      "credentials": {
+        "tavilyApi": {
+          "id": null,
+          "name": "Tavily account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"answer_1\": {\n      \"type\": \"string\",\n      \"description\": \"The draft using the Knowledge Base tool\"\n    },\n    \"answer_2\": {\n      \"type\": \"string\",\n      \"description\": \"The draft using the Web Search tool\"\n    },\n    \"explanation\": {\n      \"type\": \"string\",\n      \"description\": \"If lead spoke a foreign language, English translation/explanation of the drafts. Otherwise, just say 'English'.\"\n    }\n  },\n  \"required\": [\n    \"answer_1\",\n    \"answer_2\",\n    \"explanation\"\n  ]\n}",
+        "autoFix": true
+      },
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.3,
+      "position": [
+        5536,
+        2096
+      ],
+      "id": "300ba172-c230-4c0f-9586-641f3be1b60f",
+      "name": "Structured Output Parser"
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "claude-sonnet-4-6"
+        },
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
+      "typeVersion": 1.5,
+      "position": [
+        5536,
+        2240
+      ],
+      "id": "3a0c9d2c-f4d3-4310-a646-2ddc4098dce0",
+      "name": "Anthropic Chat Model2",
+      "credentials": {
+        "anthropicApi": {
+          "id": null,
+          "name": "Anthropic account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const slackData = $('Send message and wait for response').first().json.data;\nlet finalReply = \"\";\nlet finalScore = null; // New variable\n\n// Check which answer the SDR selected\nif (slackData.chosen_answer === \"Answer 1\") {\n  finalReply = slackData.answer_1_edited;\n  finalScore = slackData.score_answer_1;\n} else if (slackData.chosen_answer === \"Answer 2\") {\n  finalReply = slackData.answer_2_edited;\n  finalScore = slackData.score_answer_2;\n}\n\nreturn { \n  json: { \n    final_edited_reply: finalReply, \n    chosen_approach: slackData.chosen_answer,\n    final_score: finalScore // Pass the winning score downstream\n  } \n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5664,
+        1728
+      ],
+      "id": "510a12c2-0cce-4dd7-9af8-2b1c2751ecbe",
+      "name": "Draft Router"
+    },
+    {
+      "parameters": {
+        "operation": "sendAndWait",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "={{ $('Slack Channel Router').first().json.slackChannelId }}",
+          "mode": "id"
+        },
+        "message": "=📋 Review Required — {{ $('Prepare AI Payload').first().json.fullName || null}} ({{ $('Prepare AI Payload').first().json.company || null }})\n📋 Lead LinkedIn: {{ $('Prepare AI Payload').first().json.linkedinUrl || null }}\n📋 Account: {{ $('Prepare AI Payload').first().json.senderName || null }}\n\n🕐 Timeline:\n{{ (() => {\n  const timeline = $('Prepare AI Payload').first().json.fullConversationTimeline || '';\n  const segments = timeline.split('\\n\\n---\\n\\n').map(s => s.trim()).filter(Boolean);\n  const getDay = (s) => {\n    const m = s.match(/^\\[\\d+\\]\\s+(?:YOU|PROSPECT)\\s+\\(([^,]+),/);\n    return m ? m[1] : null;\n  };\n  const lastDay = getDay(segments[segments.length - 1]);\n  const sameDayIdx = segments.map((s, i) => getDay(s) === lastDay ? i : -1).filter(i => i !== -1);\n  const lastYouIdx = segments.map((s, i) => /^\\[\\d+\\]\\s+YOU/.test(s) ? i : -1).filter(i => i !== -1).pop();\n  const pickedIdx = [...new Set([...(lastYouIdx !== undefined ? [lastYouIdx] : []), ...sameDayIdx])].sort((a, b) => a - b);\n  return pickedIdx.map(i => segments[i]).join('\\n\\n---\\n\\n').slice(-2500);\n})() }}\n\n🤖 AI Draft:\nAcme: {{ $json.output.answer_1 }}\n\nWebSearch: {{ $json.output.answer_2 }}\n\nExplanation: {{ $json.output.explanation }}",
+        "responseType": "customForm",
+        "formFields": {
+          "values": [
+            {
+              "fieldName": "answer_1_edited",
+              "fieldLabel": "Answer 1 (Knowledge Base)",
+              "fieldType": "textarea",
+              "defaultValue": "={{ $json.output.answer_1 }}"
+            },
+            {
+              "fieldName": "answer_2_edited",
+              "fieldLabel": "Answer 2 (Web Search)",
+              "fieldType": "textarea",
+              "defaultValue": "={{ $json.output.answer_2 }}"
+            },
+            {
+              "fieldName": "chosen_answer",
+              "fieldLabel": "Which Answer to Send?",
+              "fieldType": "dropdown",
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "Answer 1"
+                  },
+                  {
+                    "option": "Answer 2"
+                  }
+                ]
+              },
+              "requiredField": true
+            },
+            {
+              "fieldName": "Comment",
+              "fieldLabel": "Why did you edit this?"
+            },
+            {
+              "fieldName": "score_answer_1",
+              "fieldLabel": "Answer 1 (Knowledge Base)",
+              "fieldType": "dropdown",
+              "defaultValue": "5",
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "1"
+                  },
+                  {
+                    "option": "2"
+                  },
+                  {
+                    "option": "3"
+                  },
+                  {
+                    "option": "4"
+                  },
+                  {
+                    "option": "5"
+                  },
+                  {
+                    "option": "6"
+                  },
+                  {
+                    "option": "7"
+                  },
+                  {
+                    "option": "8"
+                  },
+                  {
+                    "option": "9"
+                  },
+                  {
+                    "option": "10"
+                  }
+                ]
+              },
+              "requiredField": true
+            },
+            {
+              "fieldName": "score_answer_2",
+              "fieldLabel": "Answer 2 (Web Search)",
+              "fieldType": "dropdown",
+              "defaultValue": "5",
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "1"
+                  },
+                  {
+                    "option": "2"
+                  },
+                  {
+                    "option": "3"
+                  },
+                  {
+                    "option": "4"
+                  },
+                  {
+                    "option": "5"
+                  },
+                  {
+                    "option": "6"
+                  },
+                  {
+                    "option": "7"
+                  },
+                  {
+                    "option": "8"
+                  },
+                  {
+                    "option": "9"
+                  },
+                  {
+                    "option": "10"
+                  }
+                ]
+              }
+            },
+            {
+              "fieldName": "action",
+              "fieldLabel": "Action",
+              "fieldType": "dropdown",
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "Approve & Send"
+                  },
+                  {
+                    "option": "Decline"
+                  }
+                ]
+              },
+              "requiredField": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.4,
+      "position": [
+        5504,
+        1728
+      ],
+      "id": "ccfcceae-e033-4fa5-8a81-663f0ae759e5",
+      "name": "Send message and wait for response",
+      "webhookId": "0c7b99ba-4648-5e5b-9fc5-63472e2052ac",
+      "credentials": {
+        "slackApi": {
+          "id": null,
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apollo.io/v1/contacts/search",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\"q_keywords\": \"{{ $('Extract Fields').first().json.email || null }}\", \"per_page\": 1}",
+        "options": {},
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "id": "83ebca12-69b6-4082-b611-85c9599c2215",
+      "name": "Apollo: Find Contact (REFERRED)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2064,
+        2064
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "Apollo API key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "=https://api.apollo.io/v1/contacts/{{ $json.apolloContactId }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\"contact_stage_id\": \"YOUR_STAGE_ID_REFERRED\"}",
+        "options": {},
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "id": "d44aa9ac-f05e-4980-ad33-a05e2b8a64a8",
+      "name": "Apollo: Set REFERRED",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2448,
+        2064
+      ],
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "Apollo API key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const contacts = $input.item.json.contacts || [];\n// Using .first() instead of .item completely stops the memory crash!\nconst prev = $('Parse Classification').first().json; \n\nif (contacts.length === 0) {\n  return { \n    ...prev, \n    apolloContactId: null \n  };\n}\n\nreturn { \n  ...prev, \n  apolloContactId: contacts[0].id \n};"
+      },
+      "id": "4114b1ed-d678-464c-84b1-e38b8f522838",
+      "name": "Get Apollo ID (REFERRED)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2256,
+        2064
+      ],
+      "retryOnFail": false,
+      "maxTries": 5,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "operation": "sendAndWait",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "={{ $('Slack Channel Router').first().json.slackChannelId }}",
+          "mode": "id"
+        },
+        "message": "=Escalation To human:\nLead: {{ $('Prepare Intent Payload').first().json.fullName }}\n{{ $('Prepare Intent Payload').first().json.linkedinUrl }}\n\nConversation Timeline:\n{{ (() => {\n  const N = 3;\n  const timeline = $('Prepare Intent Payload').first().json.fullConversationTimeline || '';\n  const entries = timeline.split(/\\n(?=\\[\\d{2}:\\d{2}\\]\\s+Lead:)/).map(s => s.trim()).filter(Boolean);\n  return entries.slice(-N).join('\\n\\n');\n})() }}\n\nSender: {{ $('Prepare Intent Payload').first().json.senderName }}\nSender ID: {{ $('Prepare Intent Payload').first().json.senderId }}\nConversation ID: {{ $('Prepare Intent Payload').first().json.conversationId }}",
+        "responseType": "customForm",
+        "formFields": {
+          "values": [
+            {
+              "fieldName": "reply",
+              "fieldLabel": "Your reply to send to the lead",
+              "fieldType": "textarea",
+              "requiredField": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.4,
+      "position": [
+        3696,
+        2016
+      ],
+      "id": "286307d2-c6cc-4f7f-a91e-f0637c01100f",
+      "name": "Escalation - Send & Wait for Reply",
+      "webhookId": "1b5c8ff1-07a3-518c-bdfc-730c7f2b11b7",
+      "credentials": {
+        "slackApi": {
+          "id": null,
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const rawReply = $json.data.reply || \"\";\nconst source = $('Prepare Intent Payload').first().json;\n\nreturn {\n  json: {\n    final_edited_reply: rawReply,\n    conversationId: source.conversationId,\n    senderId: source.senderId,\n    senderName: source.senderName,\n    fullName: source.fullName,\n    linkedinUrl: source.linkedinUrl\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3856,
+        2016
+      ],
+      "id": "6f9da09b-54dc-4a32-aa07-b964ce3e2f23",
+      "name": "Escalation - Prepare Reply"
+    },
+    {
+      "parameters": {
+        "jsCode": "const source = $('Escalation - Prepare Reply').first().json;\nconst senderName = (source.senderName || \"\").trim().toLowerCase();\n\nconst groupANames = [\"sdr a1\", \"sdr a2\"];\nconst groupBNames = [\"sdr b1\", \"sdr b2\"];\nconst groupDNames = [\"sdr d1\", \"sdr d2\"];\nconst groupENames = [\"sdr e1\", \"sdr e2\"];\nconst groupFNames = [\"sdr f1\", \"sdr f2\"];\n\nlet assignedGroup = \"Unknown_Group\";\n\nif (groupANames.includes(senderName)) {\n  assignedGroup = \"Group A\";\n} else if (groupBNames.includes(senderName)) {\n  assignedGroup = \"Group B\";\n} else if (groupDNames.includes(senderName)) {\n  assignedGroup = \"Group D\";\n} else if (groupENames.includes(senderName)) {\n  assignedGroup = \"Group E\";\n} else if (groupFNames.includes(senderName)) {\n  assignedGroup = \"Group F\";\n}\n\nreturn {\n  json: {\n    ...source,\n    assignedGroup\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3856,
+        2272
+      ],
+      "id": "48b43f37-d31c-475b-8ce9-12781391c7ba",
+      "name": "Escalation - Group Tagging"
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "f1000001",
+                    "leftValue": "={{ $json.assignedGroup }}",
+                    "rightValue": "Group A",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Group A"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "f1000002",
+                    "leftValue": "={{ $json.assignedGroup }}",
+                    "rightValue": "Group B",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Group B"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "f1000003",
+                    "leftValue": "={{ $json.assignedGroup }}",
+                    "rightValue": "Group C",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Group C"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "f1000004",
+                    "leftValue": "={{ $json.assignedGroup }}",
+                    "rightValue": "Group D",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Group D"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "f1000005",
+                    "leftValue": "={{ $json.assignedGroup }}",
+                    "rightValue": "Group E",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Group E"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "f1000006",
+                    "leftValue": "={{ $json.assignedGroup }}",
+                    "rightValue": "Group F",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Group F"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.4,
+      "position": [
+        3504,
+        2704
+      ],
+      "id": "ef21cc87-5531-45b2-8a42-5cdc1ec455f4",
+      "name": "Escalation - Switch"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.heyreach.io/api/public/inbox/SendMessage",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "message",
+              "value": "={{ $json.final_edited_reply }}"
+            },
+            {
+              "name": "subject"
+            },
+            {
+              "name": "conversationId",
+              "value": "={{ $json.conversationId }}"
+            },
+            {
+              "name": "linkedInAccountId",
+              "value": "={{ $json.senderId }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        3760,
+        2480
+      ],
+      "id": "f47aba9d-f18a-416a-ad27-566c68f31c0e",
+      "name": "HeyReach - Group A - Send reply (Escalation)",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "HeyReach API key (Group A)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.heyreach.io/api/public/inbox/SendMessage",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "message",
+              "value": "={{ $json.final_edited_reply }}"
+            },
+            {
+              "name": "subject"
+            },
+            {
+              "name": "conversationId",
+              "value": "={{ $json.conversationId }}"
+            },
+            {
+              "name": "linkedInAccountId",
+              "value": "={{ $json.senderId }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        3760,
+        2624
+      ],
+      "id": "3d2dfffe-99a1-4d2e-8cc1-8f53d68013c1",
+      "name": "HeyReach - Group B - Send reply (Escalation)",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "HeyReach API key (Group B)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.heyreach.io/api/public/inbox/SendMessage",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "message",
+              "value": "={{ $json.final_edited_reply }}"
+            },
+            {
+              "name": "subject"
+            },
+            {
+              "name": "conversationId",
+              "value": "={{ $json.conversationId }}"
+            },
+            {
+              "name": "linkedInAccountId",
+              "value": "={{ $json.senderId }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        3760,
+        2752
+      ],
+      "id": "54b8a357-781b-4e96-994f-0931748c6a8f",
+      "name": "HeyReach - Group C - Send reply (Escalation)",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "HeyReach API key (Group C)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.heyreach.io/api/public/inbox/SendMessage",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "message",
+              "value": "={{ $json.final_edited_reply }}"
+            },
+            {
+              "name": "subject"
+            },
+            {
+              "name": "conversationId",
+              "value": "={{ $json.conversationId }}"
+            },
+            {
+              "name": "linkedInAccountId",
+              "value": "={{ $json.senderId }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        3760,
+        2880
+      ],
+      "id": "abd353c3-1ae4-4253-b5ff-7973ea810359",
+      "name": "HeyReach - Group D - Send reply (Escalation)",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "HeyReach API key (Group D)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.heyreach.io/api/public/inbox/SendMessage",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "message",
+              "value": "={{ $json.final_edited_reply }}"
+            },
+            {
+              "name": "subject"
+            },
+            {
+              "name": "conversationId",
+              "value": "={{ $json.conversationId }}"
+            },
+            {
+              "name": "linkedInAccountId",
+              "value": "={{ $json.senderId }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        3760,
+        3008
+      ],
+      "id": "f53acd66-e839-4dd9-8f7e-9d0fefc0a2d1",
+      "name": "HeyReach - Group E - Send reply (Escalation)",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "HeyReach API key (Group E)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.heyreach.io/api/public/inbox/SendMessage",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "message",
+              "value": "={{ $json.final_edited_reply }}"
+            },
+            {
+              "name": "subject"
+            },
+            {
+              "name": "conversationId",
+              "value": "={{ $json.conversationId }}"
+            },
+            {
+              "name": "linkedInAccountId",
+              "value": "={{ $json.senderId }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        3760,
+        3136
+      ],
+      "id": "a8c5f5ef-6d68-47ec-85f9-8a580ad4c9c5",
+      "name": "HeyReach - Group F - Send reply (Escalation)",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "HeyReach API key (Group F)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "={{ $('Slack Channel Router').first().json.slackChannelId }}",
+          "mode": "id"
+        },
+        "text": "=✉️ *Human Reply Sent*\n\n*Message:*\n{{ $json.final_edited_reply }}\n\n---\n\n📨 *To:* <{{ $json.linkedinUrl }}|{{ $json.fullName }}>\n👤 *From:* {{ $json.senderName }}\n✅ *Status:* SENT",
+        "otherOptions": {
+          "mrkdwn": true
+        }
+      },
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.4,
+      "position": [
+        4032,
+        2752
+      ],
+      "id": "8b954444-a16a-410c-ac92-4ac308eb3932",
+      "name": "Escalation - Send a message",
+      "webhookId": "4d57f515-47ed-584a-ad86-c81ba24cd25f",
+      "credentials": {
+        "slackApi": {
+          "id": null,
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Get all messages returned by Get Channel History1\nconst messages = $input.all().map(item => item.json);\n\n// Data preserved after the human submits the form\nconst source = $('Escalation - Prepare Reply').first().json;\nconst intentSource = $('Prepare Intent Payload').first().json;\n\nconst conversationId = source.conversationId || intentSource.conversationId || '';\nconst leadFullName = source.fullName || '';\nconst company = intentSource.company ? ` (${intentSource.company})` : '';\nconst linkedinUrl = source.linkedinUrl || 'Not provided';\nconst accountStr = source.senderName || '';\nconst humanReply = source.final_edited_reply || 'No reply captured';\nconst lastLeadMessage =\n  intentSource.replyText ||\n  intentSource.fullConversationTimeline ||\n  'No lead reply found';\n\n// Find the original escalation message by its unique Conversation ID\nconst originalMessage = messages.find((msg) =>\n  JSON.stringify(msg).includes(conversationId)\n);\n\nif (!originalMessage?.ts) {\n  throw new Error(\n    `Original escalation message not found for conversationId: ${conversationId}`\n  );\n}\n\n// This is the ts required by Slack Update1\nconst messageTs = originalMessage.ts;\n\n// Reviewer data returned when the Slack form was submitted\nconst slackData = $('Escalation - Send & Wait for Reply').first().json || {};\nconst reviewerId =\n  slackData.user?.id ||\n  slackData.user?.username ||\n  slackData.data?.user?.id ||\n  '';\n\nconst reviewer = reviewerId ? `<@${reviewerId}>` : 'SDR';\n\n// Replacement blocks for the original escalation message\nconst newBlocks = [\n  {\n    type: 'section',\n    text: {\n      type: 'mrkdwn',\n      text: `✅ *Escalation Handled — ${reviewer}*`,\n    },\n  },\n  {\n    type: 'section',\n    text: {\n      type: 'mrkdwn',\n      text: `*${leadFullName}${company}*\\nLead LinkedIn: ${linkedinUrl}\\nAccount: ${accountStr}`,\n    },\n  },\n  {\n    type: 'section',\n    text: {\n      type: 'mrkdwn',\n      text: `*Last lead message:*\\n>${lastLeadMessage.replace(/\\n/g, '\\n>')}`,\n    },\n  },\n  {\n    type: 'section',\n    text: {\n      type: 'mrkdwn',\n      text: `:speech_balloon: *Human Reply Sent:*\\n${humanReply}`,\n    },\n  },\n];\n\nreturn [\n  {\n    json: {\n      message_ts: messageTs,\n      blocks: newBlocks,\n    },\n  },\n];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3856,
+        2144
+      ],
+      "id": "05726092-a08a-4983-9a78-00227d36afbe",
+      "name": "Code in JavaScript1"
+    },
+    {
+      "parameters": {
+        "resource": "channel",
+        "operation": "history",
+        "channelId": {
+          "__rl": true,
+          "value": "={{ $('Slack Channel Router').first().json.slackChannelId }}",
+          "mode": "id"
+        },
+        "returnAll": true,
+        "filters": {
+          "oldest": "={{ $now.minus({ days: 14 }).toSeconds() }}"
+        }
+      },
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.4,
+      "position": [
+        3696,
+        2144
+      ],
+      "id": "1ae7f3f5-caa4-47d9-8764-662c63768703",
+      "name": "Get Channel History1",
+      "webhookId": "f4f0d08a-1504-5e7b-8bd3-07fc45c3cdfb",
+      "credentials": {
+        "slackApi": {
+          "id": null,
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "channelId": {
+          "__rl": true,
+          "value": "={{ $('Slack Channel Router').first().json.slackChannelId }}",
+          "mode": "id"
+        },
+        "ts": "={{ $json.message_ts }}",
+        "messageType": "block",
+        "blocksUi": "={{ $json.blocks }}",
+        "text": "✅ Message sent",
+        "updateFields": {},
+        "otherOptions": {}
+      },
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.4,
+      "position": [
+        3696,
+        2272
+      ],
+      "id": "2ee489de-57ef-4d9a-a85e-11f2f76baac0",
+      "name": "Slack Update1",
+      "webhookId": "1a779efe-f397-54a3-9734-e8464d8e7ab8",
+      "credentials": {
+        "slackApi": {
+          "id": null,
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const senderName = ($json.senderName || \"\").trim().toLowerCase();\n\nconst channels = [\n  { slackChannel: \"group_f_linkedin_replies\", slackChannelId: \"YOUR_SLACK_CHANNEL_ID_F\",\n    names: [\"sdr f1\", \"sdr f2\"] },\n  { slackChannel: \"group_a_linkedin_replies\", slackChannelId: \"YOUR_SLACK_CHANNEL_ID_A\",\n    names: [\"sdr a1\", \"sdr a2\"] },\n  { slackChannel: \"group_d_linkedin_replies\", slackChannelId: \"YOUR_SLACK_CHANNEL_ID_D\",\n    names: [\"sdr d1\", \"sdr d2\"] },\n  { slackChannel: \"group_b_linkedin_replies\", slackChannelId: \"YOUR_SLACK_CHANNEL_ID_B\",\n    names: [\"sdr b1\", \"sdr b2\"] },\n  { slackChannel: \"group_e_linkedin_replies\", slackChannelId: \"YOUR_SLACK_CHANNEL_ID_E\",\n    names: [\"sdr e1\", \"sdr e2\"] }\n];\n\nlet slackChannel = \"Unassigned\";\nlet slackChannelId = \"YOUR_FALLBACK_SLACK_CHANNEL_ID\"; // fallback: original shared channel\n\nfor (const c of channels) {\n  if (c.names.includes(senderName)) {\n    slackChannel = c.slackChannel;\n    slackChannelId = c.slackChannelId;\n    break;\n  }\n}\n\nreturn { json: { ...$json, slackChannel, slackChannelId } };"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3040,
+        1840
+      ],
+      "id": "764cb9b5-1ef6-4a1a-95be-9e5e509a7adc",
+      "name": "Slack Channel Router"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT message->>'content' AS content\nFROM n8n_chat_histories\nWHERE session_id = $1\n  AND (\n    message->>'type' = 'human'\n    OR (message->>'type' = 'ai' AND message->>'content' NOT LIKE 'Calling %')\n  )\nORDER BY id;",
+        "options": {
+          "queryReplacement": "={{ [ $('Prepare Intent Payload').first().json.heyreachLeadId ] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        3856,
+        1760
+      ],
+      "id": "e563c71c-7bc5-4cc9-a34b-7e67537e38a4",
+      "name": "Get Existing Chat History",
+      "alwaysOutputData": true,
+      "credentials": {
+        "postgres": {
+          "id": null,
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "g1000001",
+                    "leftValue": "={{ $('SDR Identity Node').first().json.assignedGroup }}",
+                    "rightValue": "Group A",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Group A"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "g1000002",
+                    "leftValue": "={{ $('SDR Identity Node').first().json.assignedGroup }}",
+                    "rightValue": "Group B",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Group B"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "g1000003",
+                    "leftValue": "={{ $('SDR Identity Node').first().json.assignedGroup }}",
+                    "rightValue": "Group C",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Group C"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "g1000004",
+                    "leftValue": "={{ $('SDR Identity Node').first().json.assignedGroup }}",
+                    "rightValue": "Group D",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Group D"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "g1000005",
+                    "leftValue": "={{ $('SDR Identity Node').first().json.assignedGroup }}",
+                    "rightValue": "Group E",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Group E"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "g1000006",
+                    "leftValue": "={{ $('SDR Identity Node').first().json.assignedGroup }}",
+                    "rightValue": "Group F",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Group F"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.4,
+      "position": [
+        4032,
+        1696
+      ],
+      "id": "127911fd-15c1-4269-b15a-9b2159854e04",
+      "name": "Get Chat History - Switch"
+    },
+    {
+      "parameters": {
+        "url": "=https://api.heyreach.io/api/public/inbox/GetChatroom/{{ $('Prepare Intent Payload').first().json.senderId }}/{{ $('Prepare Intent Payload').first().json.conversationId }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        4352,
+        1424
+      ],
+      "id": "8ea50e5b-f249-4a60-81a5-4edfb66ff8e5",
+      "name": "HeyReach - Group A - Get chat history",
+      "retryOnFail": true,
+      "maxTries": 5,
+      "waitBetweenTries": 5000,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "HeyReach API key (Group A)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "=https://api.heyreach.io/api/public/inbox/GetChatroom/{{ $('Prepare Intent Payload').first().json.senderId }}/{{ $('Prepare Intent Payload').first().json.conversationId }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        4352,
+        1568
+      ],
+      "id": "2e0a1b1a-0efa-4b77-8557-53e485e2fff5",
+      "name": "HeyReach - Group B - Get chat history",
+      "retryOnFail": true,
+      "waitBetweenTries": 5000,
+      "maxTries": 5,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "HeyReach API key (Group B)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "=https://api.heyreach.io/api/public/inbox/GetChatroom/{{ $('Prepare Intent Payload').first().json.senderId }}/{{ $('Prepare Intent Payload').first().json.conversationId }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        4352,
+        1696
+      ],
+      "id": "75c889b0-d049-4d42-801d-fbbc95fde7d5",
+      "name": "HeyReach - Group C - Get chat history",
+      "retryOnFail": true,
+      "maxTries": 5,
+      "waitBetweenTries": 5000,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "HeyReach API key (Group C)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "=https://api.heyreach.io/api/public/inbox/GetChatroom/{{ $('Prepare Intent Payload').first().json.senderId }}/{{ $('Prepare Intent Payload').first().json.conversationId }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        4352,
+        1824
+      ],
+      "id": "bd922952-1050-4247-bf06-6ab752f9babc",
+      "name": "HeyReach - Group D - Get chat history",
+      "retryOnFail": true,
+      "maxTries": 5,
+      "waitBetweenTries": 5000,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "HeyReach API key (Group D)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "=https://api.heyreach.io/api/public/inbox/GetChatroom/{{ $('Prepare Intent Payload').first().json.senderId }}/{{ $('Prepare Intent Payload').first().json.conversationId }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        4352,
+        1952
+      ],
+      "id": "4c4c7ebc-6032-40a1-b681-930e5bf555ac",
+      "name": "HeyReach - Group E - Get chat history",
+      "retryOnFail": true,
+      "maxTries": 5,
+      "waitBetweenTries": 5000,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "HeyReach API key (Group E)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "=https://api.heyreach.io/api/public/inbox/GetChatroom/{{ $('Prepare Intent Payload').first().json.senderId }}/{{ $('Prepare Intent Payload').first().json.conversationId }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        4352,
+        2080
+      ],
+      "id": "2168fe0a-6a0a-4945-a1dc-f1e7dbbf804a",
+      "name": "HeyReach - Group F - Get chat history",
+      "retryOnFail": true,
+      "maxTries": 5,
+      "waitBetweenTries": 5000,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "HeyReach API key (Group F)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json;\nconst chatroom = Array.isArray(raw) ? raw[0] : raw;\nconst heyreachMessages = chatroom.messages || [];\n\nconst existingContents = $('Get Existing Chat History').all()\n  .map(item => (item.json.content || '').trim())\n  .filter(Boolean);\n\nconst isSeen = (body) => existingContents.some(existing => existing.includes(body) || body.includes(existing));\n\nconst sortedHeyReach = [...heyreachMessages].sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));\n\nconst unseenMessages = sortedHeyReach.filter(msg => {\n  const body = (msg.body || '').trim();\n  return body && !isSeen(body);\n});\n\nconst formatMsg = (msg, i) => {\n  const role = msg.sender === 'CORRESPONDENT' ? 'PROSPECT' : 'YOU';\n  const date = new Date(msg.createdAt).toLocaleString('en-GB', {\n    day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit'\n  });\n  return `[${i + 1}] ${role} (${date}):\\n${msg.body.trim()}`;\n};\n\nconst newTimeline = unseenMessages.map(formatMsg).join('\\n\\n---\\n\\n');\n\n// Real \"does this need a reply right now\" signal -- not just \"is there unseen backfill\"\nconst lastMsg = sortedHeyReach[sortedHeyReach.length - 1];\nconst lastMsgBody = (lastMsg?.body || '').trim();\nconst needsReply = !!(lastMsg && lastMsg.sender === 'CORRESPONDENT' && lastMsgBody && !isSeen(lastMsgBody));\n\nconst lastIncomingMessage = (lastMsg && lastMsg.sender === 'CORRESPONDENT')\n  ? lastMsgBody\n  : (chatroom.lastMessageText || '');\n\nconst baseData = $('Prepare Intent Payload').first().json;\nconst classification = baseData.classification || 'NEUTRAL';\n\nreturn {\n  json: {\n    ...baseData,\n    fullConversationTimeline: newTimeline,\n    needsReply,\n    message_count: existingContents.length,\n    classification,\n    lastIncomingMessage\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4656,
+        1744
+      ],
+      "id": "bba916cc-b3d0-4a90-8852-769b8b95475f",
+      "name": "Build Full Timeline"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "922e676c-3252-45b2-b6f4-013e5de9a5c4",
+              "leftValue": "={{ $json.needsReply }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        4816,
+        1744
+      ],
+      "id": "31426fdb-ba70-4987-8348-f3ad680bd839",
+      "name": "If"
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "YOUR_SLACK_CHANNEL_ID",
+          "mode": "list"
+        },
+        "text": "DEAD END CHECK",
+        "otherOptions": {}
+      },
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.4,
+      "position": [
+        4816,
+        1888
+      ],
+      "id": "19756145-53d2-40af-a90f-d3ec44396ad5",
+      "name": "Send a message1",
+      "webhookId": "52f0787b-d644-57f4-89e1-2d65df6aad1f",
+      "credentials": {
+        "slackApi": {
+          "id": null,
+          "name": "Slack account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Reply Webhook": {
+      "main": [
+        [
+          {
+            "node": "Extract Fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Classification": {
+      "main": [
+        [
+          {
+            "node": "Switch by Classification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Switch by Classification": {
+      "main": [
+        [
+          {
+            "node": "Apollo: Find Contact (Positive)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Apollo: Find Contact (Later)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Apollo: Find Contact (Negative)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Apollo: Find Contact (REFERRED)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Sheets: Log Neutral Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apollo: Find Contact (Positive)": {
+      "main": [
+        [
+          {
+            "node": "Get Apollo ID (Positive)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Apollo ID (Positive)": {
+      "main": [
+        [
+          {
+            "node": "Apollo: Set Interested",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apollo: Find Contact (Later)": {
+      "main": [
+        [
+          {
+            "node": "Get Apollo ID (Later)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Apollo ID (Later)": {
+      "main": [
+        [
+          {
+            "node": "Apollo: Set Contact in Future",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apollo: Find Contact (Negative)": {
+      "main": [
+        [
+          {
+            "node": "Get Apollo ID (Negative)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Apollo ID (Negative)": {
+      "main": [
+        [
+          {
+            "node": "Apollo: Set Lost",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Message a model": {
+      "main": [
+        [
+          {
+            "node": "Parse Classification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge": {
+      "main": [
+        [
+          {
+            "node": "Prepare Intent Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apollo: Set Interested": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sheets: Log Neutral Reply": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 4
+          }
+        ]
+      ]
+    },
+    "Apollo: Set Lost": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "Apollo: Set Contact in Future": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Extract Fields": {
+      "main": [
+        [
+          {
+            "node": "Wait",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent": {
+      "main": [
+        [
+          {
+            "node": "Send message and wait for response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anthropic Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embeddings OpenAI": {
+      "ai_embedding": [
+        [
+          {
+            "node": "Embeddings",
+            "type": "ai_embedding",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embeddings": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Postgres Chat Memory": {
+      "ai_memory": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Group Tagging": {
+      "main": [
+        [
+          {
+            "node": "Switch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Switch": {
+      "main": [
+        [
+          {
+            "node": "HeyReach - Group A - Send reply",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "HeyReach - Group B - Send reply",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "HeyReach - Group C - Send reply",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "HeyReach - Group D - Send reply",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "HeyReach - Group E - Send reply",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "HeyReach - Group F - Send reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HeyReach - Group A - Send reply": {
+      "main": [
+        [
+          {
+            "node": "Send a message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HeyReach - Group B - Send reply": {
+      "main": [
+        [
+          {
+            "node": "Send a message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HeyReach - Group C - Send reply": {
+      "main": [
+        [
+          {
+            "node": "Send a message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HeyReach - Group D - Send reply": {
+      "main": [
+        [
+          {
+            "node": "Send a message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HeyReach - Group E - Send reply": {
+      "main": [
+        [
+          {
+            "node": "Send a message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HeyReach - Group F - Send reply": {
+      "main": [
+        [
+          {
+            "node": "Send a message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Switch1": {
+      "main": [
+        [
+          {
+            "node": "Delete old message from DB",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Update message in DB",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anthropic Chat Model1": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Text Classifier",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Intent Payload": {
+      "main": [
+        [
+          {
+            "node": "Slack Channel Router",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Switch2": {
+      "main": [
+        [
+          {
+            "node": "Group Tagging",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Append row in sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update message in DB": {
+      "main": [
+        [
+          {
+            "node": "Switch2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Delete old message from DB": {
+      "main": [
+        []
+      ]
+    },
+    "Append row in sheet": {
+      "main": [
+        [
+          {
+            "node": "Group Tagging",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Execute a SQL query": {
+      "main": [
+        [
+          {
+            "node": "Get Existing Chat History",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait": {
+      "main": [
+        [
+          {
+            "node": "Message a model",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Text Classifier": {
+      "main": [
+        [
+          {
+            "node": "Execute a SQL query",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Escalation - Send & Wait for Reply",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Escalation - Send & Wait for Reply",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Escalation - Send & Wait for Reply",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Escalation - Send & Wait for Reply",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Escalation - Send & Wait for Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reranker Cohere": {
+      "ai_reranker": [
+        []
+      ]
+    },
+    "Prepare AI Payload": {
+      "main": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SDR Identity Node": {
+      "main": [
+        [
+          {
+            "node": "Text Classifier",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Channel History": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "Slack Update",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Slack Update": {
+      "main": [
+        [
+          {
+            "node": "Switch1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search in Tavily": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Structured Output Parser": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anthropic Chat Model2": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Structured Output Parser",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Draft Router": {
+      "main": [
+        [
+          {
+            "node": "Get Channel History",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send message and wait for response": {
+      "main": [
+        [
+          {
+            "node": "Draft Router",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apollo: Find Contact (REFERRED)": {
+      "main": [
+        [
+          {
+            "node": "Get Apollo ID (REFERRED)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Apollo ID (REFERRED)": {
+      "main": [
+        [
+          {
+            "node": "Apollo: Set REFERRED",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apollo: Set REFERRED": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 3
+          }
+        ]
+      ]
+    },
+    "Escalation - Send & Wait for Reply": {
+      "main": [
+        [
+          {
+            "node": "Escalation - Prepare Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Escalation - Prepare Reply": {
+      "main": [
+        [
+          {
+            "node": "Get Channel History1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Escalation - Group Tagging": {
+      "main": [
+        [
+          {
+            "node": "Escalation - Switch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Escalation - Switch": {
+      "main": [
+        [
+          {
+            "node": "HeyReach - Group A - Send reply (Escalation)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "HeyReach - Group B - Send reply (Escalation)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "HeyReach - Group C - Send reply (Escalation)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "HeyReach - Group D - Send reply (Escalation)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "HeyReach - Group E - Send reply (Escalation)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "HeyReach - Group F - Send reply (Escalation)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HeyReach - Group A - Send reply (Escalation)": {
+      "main": [
+        [
+          {
+            "node": "Escalation - Send a message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HeyReach - Group B - Send reply (Escalation)": {
+      "main": [
+        [
+          {
+            "node": "Escalation - Send a message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HeyReach - Group C - Send reply (Escalation)": {
+      "main": [
+        [
+          {
+            "node": "Escalation - Send a message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HeyReach - Group D - Send reply (Escalation)": {
+      "main": [
+        [
+          {
+            "node": "Escalation - Send a message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HeyReach - Group E - Send reply (Escalation)": {
+      "main": [
+        [
+          {
+            "node": "Escalation - Send a message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HeyReach - Group F - Send reply (Escalation)": {
+      "main": [
+        [
+          {
+            "node": "Escalation - Send a message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript1": {
+      "main": [
+        [
+          {
+            "node": "Slack Update1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Channel History1": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Slack Update1": {
+      "main": [
+        [
+          {
+            "node": "Escalation - Group Tagging",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Slack Channel Router": {
+      "main": [
+        [
+          {
+            "node": "SDR Identity Node",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Existing Chat History": {
+      "main": [
+        [
+          {
+            "node": "Get Chat History - Switch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Chat History - Switch": {
+      "main": [
+        [
+          {
+            "node": "HeyReach - Group A - Get chat history",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "HeyReach - Group B - Get chat history",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "HeyReach - Group C - Get chat history",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "HeyReach - Group D - Get chat history",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "HeyReach - Group E - Get chat history",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "HeyReach - Group F - Get chat history",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HeyReach - Group A - Get chat history": {
+      "main": [
+        [
+          {
+            "node": "Build Full Timeline",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HeyReach - Group B - Get chat history": {
+      "main": [
+        [
+          {
+            "node": "Build Full Timeline",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HeyReach - Group C - Get chat history": {
+      "main": [
+        [
+          {
+            "node": "Build Full Timeline",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HeyReach - Group D - Get chat history": {
+      "main": [
+        [
+          {
+            "node": "Build Full Timeline",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HeyReach - Group E - Get chat history": {
+      "main": [
+        [
+          {
+            "node": "Build Full Timeline",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HeyReach - Group F - Get chat history": {
+      "main": [
+        [
+          {
+            "node": "Build Full Timeline",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Full Timeline": {
+      "main": [
+        [
+          {
+            "node": "If",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If": {
+      "main": [
+        [
+          {
+            "node": "Prepare AI Payload",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send a message1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}

@@ -1,0 +1,3685 @@
+{
+  "name": "Lead Gen Pipeline: ICP Form to Notion and Monday (with API Rate Guards)",
+  "nodes": [
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apollo.io/api/v1/people/bulk_match",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "reveal_personal_emails",
+              "value": "true"
+            },
+            {
+              "name": "reveal_phone_number",
+              "value": "false"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Cache-Control",
+              "value": "no-cache"
+            },
+            {
+              "name": "accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"details\": [\n    {\n      \"first_name\": \"{{ $json.first_name }}\",\n      \"last_name\": \"{{ $json.last_name_obfuscated }}\",\n      \"organization_name\": \"{{ $json.organization.name }}\",\n      \"id\": \"{{ $json.id }}\"\n    }\n  ]\n} ",
+        "options": {},
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "id": "9041015a-ac2c-4271-97ff-e8c70312a16f",
+      "name": "Bulk People Enrichment",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        5632,
+        5056
+      ],
+      "retryOnFail": true,
+      "waitBetweenTries": 5000,
+      "notesInFlow": true,
+      "onError": "continueRegularOutput",
+      "notes": "https://docs.apollo.io/reference/bulk-people-enrichment",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "Apollo API key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// 1. Grab the original raw form data (so we don't lose company size, seniority, etc.)\nconst originalForm = $('ICP-form-trigger').item.json;\n\n// 2. Grab the AI's cleaned data (which LangChain usually puts inside 'output')\nconst aiCleaned = $json.output || $json || {};\n\n// 3. Merge them! The AI's cleaned fields overwrite the raw form fields.\nconst j = {\n  ...originalForm,\n  'Region': aiCleaned.Region || originalForm.Region,\n  'Key Word': aiCleaned['Key Word'] || originalForm['Key Word'],\n  'Key Word to Exclude': aiCleaned['Key Word to Exclude'] || originalForm['Key Word to Exclude'],\n  'Job Title': aiCleaned['Job Title'] || originalForm['Job Title']\n};\n\n// --- helpers ---\nconst splitCsv = v => (typeof v === 'string' && v.trim())\n  ? v.split(',').map(s => s.trim()).filter(Boolean)\n  : [];\nconst toArr = v => Array.isArray(v) ? v.filter(Boolean) : (v ? [v] : []);\n\n// --- Region (free text, comma-separated allowed) ---\nconst regions = splitCsv(j.Region);\n\n// --- Company size: '11-50' -> '11,50', '10001+' -> '10001,1000000' ---\nconst sizeRaw = toArr(j['Company size']);\nconst employeeRanges = sizeRaw.map(s => {\n  if (!s) return null;\n  if (s.endsWith('+')) {\n    const min = s.replace('+', '').trim();\n    return `${min},1000000`;\n  }\n  return s.replace('-', ',');\n}).filter(Boolean);\n\n// --- Keywords (free text, comma-separated) ---\nconst keywords = splitCsv(j['Key Word'] || j['Key Word ']);\n\n// --- Keywords to Exclude ---\nconst excludeKeywords = splitCsv(j['Key Word to Exclude']);\n\n// --- Seniority: form labels -> Apollo enum strings ---\nconst seniorityMap = {\n  'Owner': 'owner', 'Founder': 'founder', 'C suite': 'c_suite',\n  'Partner': 'partner', 'Vp': 'vp', 'Head': 'head',\n  'Director': 'director', 'Manager': 'manager',\n  'Senior': 'senior', 'Entry': 'entry', 'Intern': 'intern'\n};\nconst seniorities = toArr(j.Seniority).map(s => seniorityMap[s]).filter(Boolean);\n\n// --- Titles (free text, comma-separated) ---\nconst titles = splitCsv(j['Job Title']);\n\n// --- Lookalikes (used as seeds, not hard filters) ---\nconst companyLookalike = (j['Company Lookalikes'] || '').trim();\nconst peopleLookalikeUrl = (j['People Lookalikes'] || '').trim();\n\n// --- Run-size knobs ---\nconst perCompany = parseInt(j['Results per company'], 10) || 10;\nconst perRun = parseInt(j['Companies per run'], 10) || 25;\n  const targetLeads = parseInt(j['Target Leads'], 10) || 0; // 0 = fall back to perRun*perCompany\n\n// --- Your Company Info (SENDER) ---\nconst myCompanyWebpage = (j['Your org webpage'] || '').trim();\nconst myCompanyLinkedin = (j['Your org LinkedIn'] || '').trim();\n\nreturn {\n  json: {\n    icp: {\n      regions,\n      employeeRanges,\n      keywords,\n      excludeKeywords,\n      seniorities,\n      titles,\n      companyLookalike,\n      peopleLookalikeUrl,\n      perCompany,\n      perRun,\n      targetLeads,\n      myCompanyWebpage,\n      myCompanyLinkedin\n    },\n    raw: j\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3264,
+        5184
+      ],
+      "id": "9c56c4f7-5b87-45a1-9043-baf09201de8f",
+      "name": "Build ICP"
+    },
+    {
+      "parameters": {
+        "resource": "databasePage",
+        "operation": "getAll",
+        "databaseId": {
+          "__rl": true,
+          "value": "YOUR_COMPANIES_DB_ID",
+          "mode": "id"
+        },
+        "returnAll": true,
+        "options": {}
+      },
+      "id": "110179fd-a2fe-48f0-b21e-bc33ef579d84",
+      "name": "Notion: Get Companies",
+      "type": "n8n-nodes-base.notion",
+      "typeVersion": 2.2,
+      "position": [
+        4000,
+        4784
+      ],
+      "retryOnFail": true,
+      "waitBetweenTries": 5000,
+      "alwaysOutputData": true,
+      "credentials": {
+        "notionApi": {
+          "id": null,
+          "name": "Notion account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apollo.io/api/v1/mixed_companies/search",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Cache-Control",
+              "value": "no-cache"
+            },
+            {
+              "name": "accept",
+              "value": "application/json"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{\n  {\n    \"organization_locations\": $('Build ICP').first().json.icp.regions,\n    \"organization_num_employees_ranges\": $('Build ICP').first().json.icp.employeeRanges,\n    \"q_organization_keyword_tags\": $('Build ICP').first().json.icp.keywords,\n    \"organization_not_keyword_tags\": $('Build ICP').first().json.icp.excludeKeywords,\n    \"per_page\": $('Build ICP').first().json.icp.perRun,\n    \"page\": $runIndex + 1\n  }\n}}",
+        "options": {
+          "timeout": 30000
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "id": "b6fee9d0-c872-4a68-a054-9812fe3169e5",
+      "name": "Apollo: Org Search",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        4000,
+        5872
+      ],
+      "executeOnce": true,
+      "retryOnFail": true,
+      "waitBetweenTries": 5000,
+      "onError": "continueRegularOutput",
+      "notes": "https://docs.apollo.io/reference/organization-search\nexecuteOnce=true: fires exactly ONE search per page wave, no matter how many items Notion: Get Companies returns.",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "Apollo API key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "organizations",
+        "options": {}
+      },
+      "id": "ab783a6d-3616-4b90-8147-7c3015a880db",
+      "name": "Split: Companies",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        4416,
+        5856
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "any-companies-cond",
+              "leftValue": "={{ ($json.organizations || []).length }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        4192,
+        5872
+      ],
+      "id": "b6f1a929-8960-46f9-808e-0c4be9b77208",
+      "name": "Any companies?"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Apollo returned an EMPTY page (or the request failed).\n// Emit a tagged carrier so the pagination controller still runs\n// instead of the workflow dying silently.\nreturn [{ json: { _skip: 'companies' } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4624,
+        5888
+      ],
+      "id": "4ced1fb7-a505-4868-af20-8876ccc5b74a",
+      "name": "Mark: no companies"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// For each Apollo company, find a matching Notion company by domain.\n// Outputs both branches via fields: notionPageId / notionUrl are null when new.\n\nconst apollo = $input.item.json;\nconst notionPages = $('Notion: Get Companies').all().map(i => i.json);\n\nconst norm = d => (d || '').toLowerCase().replace(/^www\\./, '').trim();\nconst apolloDomain = norm(apollo.primary_domain);\n\n// Skip orgs with no usable domain - they fail the 'complete row' rule.\nif (!apolloDomain) {\n  return null;\n}\n\nconst match = notionPages.find(p => norm(p.property_domain) === apolloDomain);\n\nreturn {\n  json: {\n    apollo,\n    apolloDomain,\n    apolloOrgId: apollo.id,\n    apolloOrgName: apollo.name,\n    isNew: !match,\n    notionPageId: match ? match.id : null,\n    notionUrl: match ? match.url : null\n  }\n};\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4176,
+        4784
+      ],
+      "id": "f549ee22-a126-48bd-af45-107a87ced8de",
+      "name": "Match vs Notion",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "keep-new-cond",
+              "leftValue": "={{ $json.isNew === true }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.3,
+      "position": [
+        4336,
+        4784
+      ],
+      "id": "0646fcb8-5b8f-43bf-9cf7-026bca70ebd6",
+      "name": "Keep new companies",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "is-new-cond",
+              "leftValue": "={{ $json }}",
+              "rightValue": "",
+              "operator": {
+                "type": "object",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        4496,
+        4784
+      ],
+      "id": "725e975c-94e2-4d30-a878-bd0766cf79f7",
+      "name": "Is new company?"
+    },
+    {
+      "parameters": {
+        "jsCode": "// The people pipeline produced nothing on this page: either every\n// company was already known, Apollo found no people, or enrichment\n// returned no matches. Emit a tagged carrier so the pagination\n// controller still runs instead of the workflow dying silently.\nreturn [{ json: { _skip: 'people' } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        6080,
+        4432
+      ],
+      "id": "c25a6d12-38b3-45cf-bc2d-a59b66047de3",
+      "name": "Mark: no people"
+    },
+    {
+      "parameters": {
+        "resource": "databasePage",
+        "databaseId": {
+          "__rl": true,
+          "value": "YOUR_COMPANIES_DB_ID",
+          "mode": "id"
+        },
+        "title": "={{ $('mapp-company').item.json.company_name }}",
+        "propertiesUi": {
+          "propertyValues": [
+            {
+              "key": "Domain|url",
+              "urlValue": "={{ $('mapp-company').item.json.company_website }}"
+            },
+            {
+              "key": "Status|status",
+              "statusValue": "Not started"
+            },
+            {
+              "key": "HQ Location|rich_text",
+              "textContent": "={{ $('mapp-company').item.json.company_country_city }}"
+            },
+            {
+              "key": "Description|rich_text",
+              "textContent": "={{ $('mapp-company').item.json.company_about }}"
+            },
+            {
+              "key": "Market|rich_text",
+              "textContent": "={{ $('mapp-company').item.json.company_industry }}"
+            },
+            {
+              "key": "Locations|rich_text",
+              "textContent": "={{ $('mapp-company').item.json.company_location }}"
+            },
+            {
+              "key": "VAT Number|rich_text"
+            },
+            {
+              "key": "Leads|relation",
+              "relationValue": [
+                []
+              ]
+            },
+            {
+              "key": "Co Phone|phone_number",
+              "phoneValue": "={{ $('mapp-company').item.json.company_nb }}"
+            },
+            {
+              "key": "FB|url",
+              "urlValue": "={{ $('mapp-company').item.json.company_fb }}"
+            },
+            {
+              "key": "LinkedIn|url",
+              "urlValue": "={{ $('mapp-company').item.json.company_linkedin }}"
+            },
+            {
+              "key": "Twitter|url",
+              "urlValue": "={{ $('mapp-company').item.json.company_twitter }}"
+            }
+          ]
+        },
+        "blockUi": {
+          "blockValues": [
+            {
+              "richText": true,
+              "text": {
+                "text": [
+                  {
+                    "text": "={{ $('mapp-company').item.json.company_about }}",
+                    "annotationUi": {}
+                  }
+                ]
+              }
+            },
+            {
+              "type": "heading_2",
+              "textContent": "Market"
+            },
+            {
+              "textContent": "={{ $json.market_trends }}"
+            },
+            {
+              "type": "heading_2",
+              "textContent": "Location(s)"
+            },
+            {
+              "textContent": "={{ $('mapp-company').item.json.company_location }}"
+            },
+            {
+              "type": "heading_2",
+              "textContent": "Size"
+            },
+            {
+              "textContent": "={{ $json.size_analysis }}"
+            },
+            {
+              "type": "heading_2",
+              "textContent": "Finances"
+            },
+            {
+              "textContent": "={{ $json.financial_summary }}"
+            },
+            {
+              "type": "heading_2",
+              "textContent": "Automation fit"
+            },
+            {
+              "textContent": "={{ $json.automation_fit }}"
+            },
+            {
+              "type": "heading_2",
+              "textContent": "Contacts"
+            },
+            {
+              "textContent": "={{\n`Website: ${$node[\"mapp-company\"].json.company_website || 'N/A'}\nLinkedIn: ${$node[\"mapp-company\"].json.company_linkedin || 'N/A'}\nTwitter: ${$node[\"mapp-company\"].json.company_twitter || 'N/A'}\nFacebook: ${$node[\"mapp-company\"].json.company_fb || 'N/A'}\nPhone: ${$node[\"mapp-company\"].json.company_nb || 'N/A'}`\n}}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "4155b743-059e-4d42-9564-9bf7ba9d5676",
+      "name": "Notion: Create Company",
+      "type": "n8n-nodes-base.notion",
+      "typeVersion": 2.2,
+      "position": [
+        4192,
+        5072
+      ],
+      "retryOnFail": true,
+      "waitBetweenTries": 5000,
+      "credentials": {
+        "notionApi": {
+          "id": null,
+          "name": "Notion account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Data from the current node (Summary Page)\nconst summaryPage = $json;\n\n// Company data from the \"Notion: Create Company\" node\n// itemMatching pairs each item with the one at the same index\nconst companyData = $('Notion: Create Company').itemMatching($itemIndex).json;\n\n// Also pull the original Apollo data via mapp-company\nlet apolloData = {};\ntry {\n  apolloData = $('mapp-company').itemMatching($itemIndex).json;\n} catch (e) {\n  // If mapp-company is unavailable, fall back to companyData\n}\n\nreturn {\n  json: {\n    // ID of the main company page (needed for relations)\n    notionPageId: companyData.id || companyData.notionPageId,\n    notionUrl: companyData.url || companyData.notionUrl,\n    \n    // ID of the newly created Summary page (in case it is needed later)\n    summaryPageId: summaryPage.id,\n    \n    // Org ID used to match leads\n    apolloOrgId: apolloData.company_id || apolloData.apolloOrgId || \"N/A\",\n    apolloOrgName: apolloData.company_name || apolloData.name || companyData.name || \"N/A\"\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4352,
+        5072
+      ],
+      "id": "43ef1cd5-a20e-4142-9809-756e220b82db",
+      "name": "Normalise Company",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apollo.io/api/v1/mixed_people/api_search",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Cache-Control",
+              "value": "no-cache"
+            },
+            {
+              "name": "accept",
+              "value": "application/json"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{\n  {\n    \"organization_ids\": [ $json.apolloOrgId ],\n    \"person_titles\": $('Build ICP').first().json.icp.titles,\n    \"person_seniorities\": $('Build ICP').first().json.icp.seniorities,\n    \"contact_email_status\": [\"verified\", \"likely_to_engage\"],\n    \"reveal_personal_emails\": true,\n    \"per_page\": $('Build ICP').first().json.icp.perCompany,\n    \"page\": 1\n  }\n}}\n\n{{\n  {\n    \"organization_ids\": [ $json.apolloOrgId ],\n    \"person_titles\": $('Build ICP').first().json.icp.titles,\n    \"person_seniorities\": $('Build ICP').first().json.icp.seniorities,\n    \"person_locations\": $('Build ICP').first().json.icp.regions,\n    \"contact_email_status\": [\"verified\", \"likely_to_engage\"],\n    \"reveal_personal_emails\": true,\n    \"per_page\": $('Build ICP').first().json.icp.perCompany,\n    \"page\": 1\n  }\n}}",
+        "options": {
+          "timeout": 30000
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "id": "66fc63a3-08d6-451d-a337-f882849ab342",
+      "name": "Apollo: People Search",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        4816,
+        5072
+      ],
+      "retryOnFail": true,
+      "waitBetweenTries": 5000,
+      "onError": "continueRegularOutput",
+      "notes": "https://docs.apollo.io/reference/people-search\nUses person_titles + person_seniorities from form. Note endpoint is /mixed_people/search (not api_search).",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "Apollo API key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "people",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        4976,
+        5072
+      ],
+      "id": "7c42f16e-3f2e-48cc-8eae-ae5594244930",
+      "name": "Split: People",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "any-people-cond",
+              "leftValue": "={{ $json }}",
+              "rightValue": "",
+              "operator": {
+                "type": "object",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        5168,
+        5072
+      ],
+      "id": "af46b9cb-d260-411f-bab6-4b41ca2183e5",
+      "name": "Any people?"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "any-matches-cond",
+              "leftValue": "={{ $json }}",
+              "rightValue": "",
+              "operator": {
+                "type": "object",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        5936,
+        5056
+      ],
+      "id": "eeecd701-c2a3-464d-a7e5-bf08878a938e",
+      "name": "Any matches?"
+    },
+    {
+      "parameters": {
+        "resource": "databasePage",
+        "databaseId": {
+          "__rl": true,
+          "value": "YOUR_LEADS_DB_ID",
+          "mode": "id"
+        },
+        "title": "={{ $json.lead_person }}",
+        "propertiesUi": {
+          "propertyValues": [
+            {
+              "key": "Language(s)|rich_text",
+              "textContent": "={{ $json.lead_languages && $json.lead_languages.length > 0 ? $json.lead_languages.join(', ') : '' }}"
+            },
+            {
+              "key": "LinkedIn URL|url",
+              "urlValue": "={{ $json.lead_linkedin_url }}"
+            },
+            {
+              "key": "Email Validation|rich_text",
+              "textContent": "={{ $json.lead_email_validation }}"
+            },
+            {
+              "key": "Company|relation",
+              "relationValue": [
+                "={{ $json.notion_page_id }}"
+              ]
+            },
+            {
+              "key": "Job Title|rich_text",
+              "textContent": "={{ $json.lead_job_title }}"
+            },
+            {
+              "key": "Contact Email|email",
+              "emailValue": "={{ $json['lead_email '] }}"
+            },
+            {
+              "key": "Location|rich_text",
+              "textContent": "={{ $json.lead_location || '' }}"
+            },
+            {
+              "key": "Client Name|rich_text",
+              "textContent": "={{ $('ICP-form-trigger').first().json['Client Company Name'] }}"
+            }
+          ]
+        },
+        "blockUi": {
+          "blockValues": [
+            {
+              "type": "heading_2",
+              "textContent": "📌 Profile & Context"
+            },
+            {
+              "textContent": "=Role: {{ $json.lead_headline }}\nMail: {{ $json['lead_email '] }}\nLinkedIn: {{ $json.lead_linkedin_url }}"
+            },
+            {
+              "type": "heading_2",
+              "textContent": "Sales Context"
+            },
+            {
+              "textContent": "={{ $json.sales_context }}"
+            },
+            {
+              "type": "heading_2",
+              "textContent": "=Score: {{ $json.lead_scoring }}/10"
+            },
+            {
+              "textContent": "={{ $json.interpretation }}"
+            },
+            {
+              "type": "heading_2",
+              "textContent": "Strategic Proposal"
+            },
+            {
+              "textContent": "={{ $json.icp_proposal }}"
+            },
+            {
+              "type": "heading_2",
+              "textContent": "Outreach & Closing"
+            },
+            {
+              "textContent": "=Ice-breaker: {{ $json.outreach_proposal }}"
+            },
+            {
+              "textContent": "=Closing Argument: {{ $json.closing_narrative }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "64b76d44-a65b-4f2a-974f-6a7795baefdf",
+      "name": "Notion: Create Lead",
+      "type": "n8n-nodes-base.notion",
+      "typeVersion": 2.2,
+      "position": [
+        6720,
+        5264
+      ],
+      "retryOnFail": true,
+      "waitBetweenTries": 5000,
+      "alwaysOutputData": true,
+      "credentials": {
+        "notionApi": {
+          "id": null,
+          "name": "Notion account"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "notes": "Replace LEADS_DB id in databaseId.value with your Leads DB id."
+    },
+    {
+      "parameters": {
+        "url": "https://api.apollo.io/api/v1/organizations/enrich",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "domain",
+              "value": "={{ $json.apolloDomain }}"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Cache-Control",
+              "value": "no-cache"
+            },
+            {
+              "name": "accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 30000
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "name": "Apollo: Org Enrich",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        4992,
+        4736
+      ],
+      "retryOnFail": true,
+      "waitBetweenTries": 5000,
+      "id": "c27ad2bf-f3d2-4b1a-a635-958146bfa866",
+      "onError": "continueRegularOutput",
+      "notes": "https://docs.apollo.io/reference/organization-enrichment",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "Apollo API key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "matches",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        5776,
+        5056
+      ],
+      "id": "f094d357-8d91-4ae9-8cb2-8701f5bae37b",
+      "name": "Split Out",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "ac34c019-483c-40df-9d73-b7172ce4dadb",
+              "name": "lead_person",
+              "value": "={{ $json.first_name + ' ' + $json.last_name }}",
+              "type": "string"
+            },
+            {
+              "id": "fa0afcd0-c80b-4978-9065-86a2f27c8c88",
+              "name": "lead_email ",
+              "value": "={{ $json.email }}",
+              "type": "string"
+            },
+            {
+              "id": "0964f1f8-98c0-4a92-b8af-606d28dd3494",
+              "name": "=lead_linkedin_url",
+              "value": "={{ $json.linkedin_url }}",
+              "type": "string"
+            },
+            {
+              "id": "dcd10bee-1845-4000-adad-545c09703d65",
+              "name": "lead_email_validation",
+              "value": "={{ $json.email_status }}",
+              "type": "string"
+            },
+            {
+              "id": "5f7c52e7-55e7-4828-96aa-6a82e9ac7f95",
+              "name": "lead_company_ID",
+              "value": "={{ $json.organization_id }}",
+              "type": "string"
+            },
+            {
+              "id": "3d21bc05-e84c-4ec2-aa7f-8998cd4f66a2",
+              "name": "lead_job_title",
+              "value": "={{ $json.title }}",
+              "type": "string"
+            },
+            {
+              "id": "0d810de7-83c1-49c0-a416-1bf459811107",
+              "name": "lead_company_name",
+              "value": "={{ $json.employment_history[0].organization_name }}",
+              "type": "string"
+            },
+            {
+              "id": "51a7dda5-9307-4d54-a683-fff19cd6b57a",
+              "name": "lead_headline",
+              "value": "={{ $json.headline }}",
+              "type": "string"
+            },
+            {
+              "id": "051f146f-8666-4c9d-9141-4e5a56284385",
+              "name": "lead_location",
+              "value": "={{ $json.formatted_address }}",
+              "type": "string"
+            },
+            {
+              "id": "f992e6b8-56d4-490f-b061-66748a4b6ab4",
+              "name": "lead_summary_keywords",
+              "value": "={{ $json.organization.keywords.slice(0, 10).join(', ') }}",
+              "type": "string"
+            },
+            {
+              "id": "6fe9c396-92b7-44b4-8b61-670c3ab33832",
+              "name": "lead_languages",
+              "value": "={{ $json.organization.languages }}",
+              "type": "array"
+            },
+            {
+              "id": "9d6955b6-e722-450d-a42c-45d91cbbf6a3",
+              "name": "target_icp",
+              "value": "={{ $('Build ICP').item.json.icp }}",
+              "type": "object"
+            },
+            {
+              "id": "7ce4c61d-3f3c-4948-8664-e9ec559580d2",
+              "name": "notion_page_id",
+              "value": "={{ $('Normalise Company').item.json.notionPageId }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        4016,
+        5296
+      ],
+      "id": "ccbe696b-2d12-4650-ac90-9d2674089951",
+      "name": "mapping"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=INPUT DATA:\nCompany Name: {{ $json.company_name }}\nAbout: {{ $json.company_about }}\nIndustry: {{ $json.company_industry }}\nEmployees (Size): {{ $json.company_size }}\nRevenue: {{ $json.company_revenue }}\nFunding: {{ $json.company_total_funding }} (Last round: {{ $json.last_funding_round_date }})\nTech Stack: {{ $json.company_tech_stack }}\n\nTASK:\nGenerate a JSON object for a Notion summary page. Each value must be a descriptive paragraph (2-3 sentences) based on the following logic:\n\nsize_analysis: Describe the company's scale based on its employee count ({{ $json.company_size }}). Explain what this size implies for their organizational complexity and the need for standardized operations.\n\nfinancial_summary: Synthesize the revenue ({{ $json.company_revenue }}) and funding data ({{ $json.company_total_funding }}). Analyze their financial stability, mentioning their ownership status (e.g., independent or acquired) and how it impacts their spending power.\n\nmarket_trends: Identify 2-3 key trends currently dominating the {{ $json.company_industry }} sector. Explain how these trends specifically affect {{ $json.company_name }}'s business model.\n\nautomation_fit: Based on the tech stack ({{ $json.company_tech_stack }}), infer their digital maturity. How likely are they to seek automation or workflow optimization?\n\nrecent_signals: Analyze recent corporate signals (e.g., an acquisition, a funding round or new hires). What does this mean for their strategic direction and potential demand for automation solutions?\n\nReturn a JSON object exactly like this, filled with your analysis:\n{\n  \"size_analysis\": \"...\",\n  \"financial_summary\": \"...\",\n  \"market_trends\": \"...\",\n  \"automation_fit\": \"...\",\n  \"recent_signals\": \"...\"\n}",
+        "hasOutputParser": true,
+        "options": {
+          "systemMessage": "You are a Senior Business Analyst specializing in B2B sales intelligence and automation strategy. Your goal is to transform raw company data into a structured, insightful summary for a Notion page.\n\nVISUAL & TONE GUIDELINES:\n\nParagraph Structure: Every analytical block must consist of 2-3 well-constructed sentences. Avoid short, fragmented answers.\n\nTone: Professional, objective, and neutral. Do not use fluff or enthusiastic adjectives (e.g., \"amazing,\" \"impressive\"). Stick to logical deductions.\n\nContext: If data for a specific field is limited, make a logical inference based on the company's industry and tech stack.\n\nLanguage: Respond strictly in English.\n\nFORMAT: Return a clean JSON object only."
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        5312,
+        4736
+      ],
+      "id": "e43eff2b-897c-4720-8949-0c3ce9a71213",
+      "name": "AI-Enrich-Company"
+    },
+    {
+      "parameters": {
+        "model": "openai/gpt-4o-mini",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenRouter",
+      "typeVersion": 1,
+      "position": [
+        5312,
+        4912
+      ],
+      "id": "5e4cb22e-a9bf-43d3-b181-4174f59376d3",
+      "name": "OpenRouter Chat Model",
+      "credentials": {
+        "openRouterApi": {
+          "id": null,
+          "name": "OpenRouter account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "0db0ed08-ef18-4064-b987-7b4de2e8660d",
+              "name": "company_name",
+              "value": "={{ $json.organization.name }}",
+              "type": "string"
+            },
+            {
+              "id": "77b1f68b-e383-40cf-be10-335d5088ab53",
+              "name": "company_about",
+              "value": "={{ $json.organization.short_description }}",
+              "type": "string"
+            },
+            {
+              "id": "b4fc921c-76b0-497e-a52a-23a547eea440",
+              "name": "company_industry",
+              "value": "={{ $json.organization.industry }}",
+              "type": "string"
+            },
+            {
+              "id": "21f8a953-51f0-47e6-b0e6-30365a2e5337",
+              "name": "company_size",
+              "value": "={{ $json.organization.estimated_num_employees }}",
+              "type": "string"
+            },
+            {
+              "id": "35c06ae8-0a73-4914-bdc9-d0270ac955d5",
+              "name": "company_revenue",
+              "value": "={{ $json.organization.annual_revenue_printed }}",
+              "type": "string"
+            },
+            {
+              "id": "fcdc8133-d2b6-454e-b59e-884751d414a7",
+              "name": "company_total_funding",
+              "value": "={{ $json.organization.total_funding_printed }}",
+              "type": "string"
+            },
+            {
+              "id": "ccc9a78e-65be-4cb9-9e35-b85a39c497b3",
+              "name": "last_funding_round_date",
+              "value": "={{ $json.organization.latest_funding_round_date }}",
+              "type": "string"
+            },
+            {
+              "id": "71b7cb60-e80b-4728-b10d-a1dd6f1b1802",
+              "name": "company_location",
+              "value": "={{ $json.organization.raw_address }}",
+              "type": "string"
+            },
+            {
+              "id": "fa8335b7-6901-4ae7-a8fb-2691d37af3dc",
+              "name": "company_tech_stack",
+              "value": "={{ $json.organization.technology_names }}",
+              "type": "string"
+            },
+            {
+              "id": "e8149d5f-66a9-418f-8808-b4fa2a93f9d1",
+              "name": "company_website",
+              "value": "={{ $json.organization.website_url }}",
+              "type": "string"
+            },
+            {
+              "id": "2db5c338-c1ff-4e8e-9d52-a7d05cc1c4e9",
+              "name": "company_linkedin",
+              "value": "={{ $json.organization.linkedin_url }}",
+              "type": "string"
+            },
+            {
+              "id": "499d6664-beff-49a2-84ad-70b177923f5d",
+              "name": "company_twitter",
+              "value": "={{ $json.organization.twitter_url }}",
+              "type": "string"
+            },
+            {
+              "id": "af1034e8-6269-4ff3-8b22-fa437fd54f0d",
+              "name": "company_fb",
+              "value": "={{ $json.organization.facebook_url }}",
+              "type": "string"
+            },
+            {
+              "id": "bea1dc42-642c-4228-aa86-622c7ce54fe6",
+              "name": "company_nb",
+              "value": "={{ $json.organization.primary_phone.number }}",
+              "type": "string"
+            },
+            {
+              "id": "2bedad24-b856-481c-b5e3-f27f88ec08df",
+              "name": "company_country_city",
+              "value": "={{ $json.organization.country + \", \" + $json.organization.city }}",
+              "type": "string"
+            },
+            {
+              "id": "ed333117-0a41-4a1f-acb1-6b079c735313",
+              "name": "company_id",
+              "value": "={{ $json.organization.id }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        5168,
+        4736
+      ],
+      "id": "358ae539-b1a7-4ec6-9da5-a3d9ff0315ff",
+      "name": "mapp-company"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// 1. Grab the AI data. \nlet outputData = $json.output || $json.text || $json;\n\n// 2. Safety Net: If the AI still sent Markdown string, clean and parse it.\n// (If you used the Output Parser, n8n skips this step automatically).\nif (typeof outputData === 'string') {\n    const cleanString = outputData.replace(/```json/gi, '').replace(/```/gi, '').trim();\n    outputData = JSON.parse(cleanString);\n}\n\n// 3. Reach back to mapp-company and grab the exact company_id for THIS specific row\nconst matchingCompanyId = $('mapp-company').item.json.company_id;\n\n// 4. Return the beautifully merged data\nreturn {\n    ...outputData,\n    company_id: matchingCompanyId\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4016,
+        5072
+      ],
+      "id": "d900b45e-8a34-40fc-b1bb-3168cff19684",
+      "name": "parse-after-ai"
+    },
+    {
+      "parameters": {
+        "model": "openai/gpt-4o-mini",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenRouter",
+      "typeVersion": 1,
+      "position": [
+        5344,
+        5600
+      ],
+      "id": "35c4d6fe-bd30-4534-ab3a-5bad63ec0b0f",
+      "name": "OpenRouter Chat Model2",
+      "credentials": {
+        "openRouterApi": {
+          "id": null,
+          "name": "OpenRouter account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.sender_data_text }}\n\n{{ $json.target_icp_text }}\n\n{{ $json.lead_data_text }}\n\nTASK:\nYou are an Expert Sales Strategist. Analyze this lead and generate a JSON object with these fields:\n\nlead_scoring: Score 0-10 based on how well this person matches our target audience criteria. Justify the score.\ninterpretation: Why is this person the optimal entry point for OUR COMPANY? Mention how their specific headline/background creates a unique opportunity for us.\n\nIMPORTANT SCORING RULES:\n- Score 0: The person's role has ZERO overlap with the target roles AND the company has NO connection to the requested keywords/industry.\n- Score 1-4: Partial match — the company fits but the role doesn't, or vice versa.\n- Score 5-7: Decent match — both company and role partially align with the ICP.\n- Score 8-10: Strong match — the company clearly operates in the target industry AND the person holds one of the specifically requested roles.\nBe fair but critical. Do not inflate scores.",
+        "hasOutputParser": true,
+        "options": {
+          "systemMessage": "You are an Expert Sales Strategist. Your task is to analyze a specific Lead (individual) and craft a conversion strategy.\n\nSTANDARDS:\n\nOutput strictly in professional English.\n\nEach block: 2-3 sentences.\n\nFocus on the person's role and psychology.\n\nFormat: Strictly JSON."
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        4912,
+        5280
+      ],
+      "id": "fc8dee91-2b5d-4949-8809-daa138c81b80",
+      "name": "Lead-Scorer"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const input = $json;\n\n// 1. Format Lead Data (TARGET)\nconst leadInfo = `\nTARGET LEAD PROFILE:\n- Name: ${input.lead_person || 'N/A'}\n- Title: ${input.lead_job_title || 'N/A'}\n- Headline: ${input.lead_headline || 'N/A'}\n- Location: ${input.lead_location || 'N/A'}\n- Languages: ${Array.isArray(input.lead_languages) ? input.lead_languages.join(', ') : (input.lead_languages || 'N/A')}\n- Context Keywords: ${input.lead_summary_keywords || 'N/A'}\n`.trim();\n\n// 2. Format ICP Criteria\nconst icp = input.target_icp || {};\nconst formattedICP = `\nTARGET AUDIENCE CRITERIA:\n- Regions: ${icp.regions?.join(', ') || 'N/A'}\n- Focus Keywords: ${icp.keywords?.join(', ') || 'N/A'}\n`.trim();\n\n// 3. Format Sender Data (YOU)\nconst senderInfo = `\nOUR COMPANY (THE SENDER):\n- Website: ${icp.myCompanyWebpage || 'N/A'}\n- LinkedIn: ${icp.myCompanyLinkedin || 'N/A'}\n`.trim();\n\nreturn {\n  json: {\n    ...input,\n    lead_data_text: leadInfo,\n    target_icp_text: formattedICP,\n    sender_data_text: senderInfo \n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4736,
+        5280
+      ],
+      "id": "93fe8bf2-64eb-4c5a-90db-006eb2af2b70",
+      "name": "clean-icp"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// 1. Grab the AI data. The Output Parser natively parses it and \n// puts it directly on $json or $json.output depending on your n8n version.\nlet aiData = $json.output || $json.text || $json;\n\n// 2. Ultimate Safety Net: Just in case the parser glitches and passes a string\nif (typeof aiData === 'string') {\n    try {\n        const cleanString = aiData.replace(/```json/gi, '').replace(/```/gi, '').trim();\n        aiData = JSON.parse(cleanString);\n    } catch (e) {\n        throw new Error(\"AI failed to output valid JSON: \" + aiData);\n    }\n}\n\n// 3. Ensure lead_scoring is a pure number (Notion will crash if it's text)\nif (aiData.lead_scoring !== undefined) {\n    // If Claude accidentally sends \"8/10\" instead of 8, extract just the 8\n    if (typeof aiData.lead_scoring === 'string') {\n        const match = aiData.lead_scoring.match(/\\d+/);\n        aiData.lead_scoring = match ? parseInt(match[0]) : 0;\n    }\n}\n\n// 4. Pass the beautifully structured data forward to your Merge node!\nreturn aiData;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5248,
+        5280
+      ],
+      "id": "d1619450-ab24-48e9-8d7a-a9690295a579",
+      "name": "parse-after-ai-2"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "dc044f8f-a099-4b09-b5d7-0404098d543e",
+              "leftValue": "={{ $json.data.create_item.id }}",
+              "rightValue": "undefined",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.3,
+      "position": [
+        7056,
+        5264
+      ],
+      "id": "f5d703f9-efc9-4da4-9efe-43408083d620",
+      "name": "Filter",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "2d48b5d5-436c-4043-97a3-fde897c2f9d5",
+              "leftValue": "={{ $json.lead_scoring }}",
+              "rightValue": 5,
+              "operator": {
+                "type": "number",
+                "operation": "gte"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.3,
+      "position": [
+        5552,
+        5280
+      ],
+      "id": "b0c1371d-46e3-4d9d-8361-643f4ea93394",
+      "name": "Filter1",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// 1. Grab all the original leads from Apollo\nconst originalLeads = $('mapping').all();\n\n// 2. Grab the search results from Notion\nconst notionResults = $input.all();\n\n// --- ADDED LIMIT LOGIC ---\nconst sd = $getWorkflowStaticData('global');\nconst icp = $('Build ICP').first().json.icp;\nconst companiesRequested = Number(icp.perRun) || 25;\nconst leadsPerCompany    = Number(icp.perCompany) || 10;\nconst peopleExpected     = companiesRequested * leadsPerCompany;\n\nconst totalWritten = sd.totalWritten || 0;\nconst remaining = Math.max(0, peopleExpected - totalWritten);\n// -------------------------\n\n// 3. Create lists of Emails/LinkedIns ALREADY in Notion (Normalized to lowercase)\nconst foundEmails = new Set();\nconst foundLinkedIns = new Set();\n\nfor (const item of notionResults) {\n  if (item.json.property_contact_email) foundEmails.add(item.json.property_contact_email.toLowerCase().trim());\n  if (item.json.property_linked_in_url) foundLinkedIns.add(item.json.property_linked_in_url.toLowerCase().trim());\n}\n\nconst newLeads = [];\n\n// Track intra-batch duplicates (if Apollo spits out the same lead twice at once)\nconst processedEmails = new Set();\nconst processedLinkedIns = new Set();\n\n// 4. Compare our Apollo leads against the blacklists\nfor (const item of originalLeads) {\n  // If we've reached the target amount, stop processing!\n  if (newLeads.length >= remaining) {\n      break;\n  }\n\n  const lead = item.json;\n  \n  // Safely grab strings and normalize them to prevent capitalization bugs\n  const rawEmail = lead['lead_email '] || lead['lead_email'] || '';\n  const email = rawEmail.toLowerCase().trim();\n  \n  const rawLinkedin = lead.lead_linkedin_url || '';\n  const linkedin = rawLinkedin.toLowerCase().trim();\n\n  // Check Notion database matches\n  const emailInNotion = email && foundEmails.has(email);\n  const linkedinInNotion = linkedin && foundLinkedIns.has(linkedin);\n  \n  // Check if we already processed this person 1 second ago\n  const duplicateInBatch = (email && processedEmails.has(email)) || (linkedin && processedLinkedIns.has(linkedin));\n\n  // If they pass ALL checks, they are truly a fresh lead!\n  if (!emailInNotion && !linkedinInNotion && !duplicateInBatch) {\n    newLeads.push(item);\n    \n    // Add them to the batch tracker so they don't get processed again\n    if (email) processedEmails.add(email);\n    if (linkedin) processedLinkedIns.add(linkedin);\n  }\n}\n\n// 5. If EVERY found person already exists in the DB (or goal reached), emit a tagged marker\n// so the pagination controller still runs (otherwise the chain dies here).\nif (newLeads.length === 0) {\n  return [{ json: { _skip: 'dupes' } }];\n}\n\n// 6. Output only the bulletproof, fresh leads to the AI\nreturn newLeads;"
+      },
+      "id": "211793a0-0767-4291-b382-efac200ee961",
+      "name": "Filter & Restore New Leads",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4352,
+        5296
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "any-fresh-cond",
+              "leftValue": "={{ $json._skip || '' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "empty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        4512,
+        5296
+      ],
+      "id": "de514aac-1fde-4c5d-a23f-6d3c07054705",
+      "name": "Any fresh leads?"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 1. Grab the fresh AI outputs\nconst aiData = $input.all();\n\n// 2. Grab the perfectly aligned original lead data\nconst originalData = $('clean-icp').all();\n\nconst combined = [];\n\n// 3. Zip them together into a single master object\nfor (let i = 0; i < Math.max(aiData.length, originalData.length); i++) {\n  combined.push({\n    json: {\n      ...(originalData[i] ? originalData[i].json : {}),\n      ...(aiData[i] ? aiData[i].json : {})\n    }\n  });\n}\n\n// 4. Output the combined data\nreturn combined;"
+      },
+      "id": "cb9736e4-feb1-4312-8802-9287d9b7ffd7",
+      "name": "Merge AI & Original Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5408,
+        5280
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Leads were scored this page, but either none passed the score gate\n// or every Notion create failed. Emit a tagged carrier so the\n// pagination controller counts this page correctly (written = 0)\n// without reading stale data from nodes that did not run.\nreturn [{ json: { _skip: 'written' } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        7392,
+        5520
+      ],
+      "id": "5938d7e9-9491-4ca3-972b-2bdcded91eef",
+      "name": "Mark: nothing written"
+    },
+    {
+      "parameters": {
+        "pageId": {
+          "__rl": true,
+          "value": "={{ $('Set Client Page ID').first().json.client_page_id }}",
+          "mode": "id"
+        },
+        "title": "={{ $('Filter1').item.json.lead_person }} - {{ $('Filter1').item.json.lead_company_name }}",
+        "simple": false,
+        "blockUi": {
+          "blockValues": [
+            {
+              "textContent": "=Language: {{ $('Filter1').item.json.lead_languages && $('Filter1').item.json.lead_languages.length > 0 ? $('Filter1').item.json.lead_languages.join(', ') : 'N/A' }}\nLinkedIn: \n{{ $('Filter1').item.json.lead_linkedin_url || 'N/A' }}\nJob Title: {{ $('Filter1').item.json.lead_job_title || 'N/A' }}\nEmail: \n{{ $('Filter1').item.json['lead_email '] || 'N/A' }}"
+            },
+            {
+              "textContent": "QUOTE"
+            },
+            {
+              "textContent": "=💼 About {{ $('Filter1').item.json.lead_company_name }}"
+            },
+            {
+              "textContent": "={{ $('mapp-company').all().find(c => c.json.company_id === $('Filter1').item.json.lead_company_ID)?.json.company_about || 'N/A' }}"
+            },
+            {
+              "textContent": "✌️ Market trends"
+            },
+            {
+              "textContent": "={{ $('parse-after-ai').all()[$('mapp-company').all().findIndex(c => c.json.company_id === $('Filter1').item.json.lead_company_ID)]?.json.market_trends || 'N/A' }}"
+            },
+            {
+              "textContent": "🇧🇪 Location(s)"
+            },
+            {
+              "textContent": "={{ $('mapp-company').all().find(c => c.json.company_id === $('Filter1').item.json.lead_company_ID)?.json.company_location || 'N/A' }}"
+            },
+            {
+              "textContent": "🏢 Company size"
+            },
+            {
+              "textContent": "={{ $('parse-after-ai').all()[$('mapp-company').all().findIndex(c => c.json.company_id === $('Filter1').item.json.lead_company_ID)]?.json.size_analysis || 'N/A' }}"
+            },
+            {
+              "textContent": "📘 Automation fit"
+            },
+            {
+              "textContent": "={{ $('parse-after-ai').all()[$('mapp-company').all().findIndex(c => c.json.company_id === $('Filter1').item.json.lead_company_ID)]?.json.automation_fit || 'N/A' }}"
+            },
+            {
+              "textContent": "🎯 Financials"
+            },
+            {
+              "textContent": "={{ $('parse-after-ai').all()[$('mapp-company').all().findIndex(c => c.json.company_id === $('Filter1').item.json.lead_company_ID)]?.json.financial_summary || 'N/A' }}"
+            },
+            {
+              "textContent": "✍️ Sales context"
+            },
+            {
+              "textContent": "={{ $('If').item.json.sales_context || 'N/A'}}"
+            },
+            {
+              "textContent": "🥳 Recent signals and hires"
+            },
+            {
+              "textContent": "={{ $('parse-after-ai').all()[$('mapp-company').all().findIndex(c => c.json.company_id === $('Filter1').item.json.lead_company_ID)]?.json.recent_signals || 'N/A' }}"
+            },
+            {
+              "textContent": "=🔥 Lead scoring: {{ $('Filter1').item.json.lead_scoring || 'N/A' }} / 10"
+            },
+            {
+              "textContent": "={{ $('Filter1').item.json.interpretation || 'N/A' }}"
+            },
+            {
+              "textContent": "👀 ICP Proposals"
+            },
+            {
+              "textContent": "={{ $('If').item.json.icp_proposal || 'N/A'}}"
+            },
+            {
+              "textContent": "=😍 Proposed first outreach to {{ $('Filter1').item.json.lead_person?.split(' ')[0] || 'N/A' }}"
+            },
+            {
+              "textContent": "={{ $('If').item.json.outreach_proposal || 'N/A'  }}"
+            },
+            {
+              "textContent": "🎯 Discovery call"
+            },
+            {
+              "textContent": "=Goal of the intro:\n{{ $('If').item.json.discovery_call_intro || 'N/A' }}"
+            },
+            {
+              "textContent": "🏁 Closing narrative"
+            },
+            {
+              "textContent": "={{ $('If').item.json.closing_narrative || 'N/A' }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "3688d600-b3e8-496e-b8eb-3d2ffa7a3af6",
+      "name": "Notion: Create Lead (Detailed)1",
+      "type": "n8n-nodes-base.notion",
+      "typeVersion": 2.2,
+      "position": [
+        7568,
+        5248
+      ],
+      "retryOnFail": true,
+      "waitBetweenTries": 5000,
+      "credentials": {
+        "notionApi": {
+          "id": null,
+          "name": "Notion account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"lead_scoring\": {\n      \"type\": \"number\",\n      \"description\": \"A pure number from 0 to 10 based on how well the person matches the target audience criteria.\"\n    },\n    \"interpretation\": {\n      \"type\": \"string\",\n      \"description\": \"Justify the lead score and explain why this person is the optimal entry point based on their headline. MUST be a single cohesive paragraph.\"\n    }\n  },\n  \"required\": [\n    \"lead_scoring\",\n    \"interpretation\"\n  ]\n}",
+        "autoFix": true
+      },
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.3,
+      "position": [
+        4976,
+        5472
+      ],
+      "id": "3b4277e7-074b-4670-8260-305366aa4e53",
+      "name": "Scorer Output Parser"
+    },
+    {
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"size_analysis\": {\n      \"type\": \"string\",\n      \"description\": \"An analysis of the company's headcount, organizational structure, and operational complexity.\"\n    },\n    \"financial_summary\": {\n      \"type\": \"string\",\n      \"description\": \"A summary of the company's financial backing, funding rounds, and strategic spending trajectory.\"\n    },\n    \"market_trends\": {\n      \"type\": \"string\",\n      \"description\": \"Key trends influencing the company's specific sector and how they are positioned within that market.\"\n    },\n    \"automation_fit\": {\n      \"type\": \"string\",\n      \"description\": \"An analysis of the company's technology stack, digital maturity, and potential needs for workflow automation.\"\n    },\n    \"recent_signals\": {\n      \"type\": \"string\",\n      \"description\": \"Recent funding rounds, hiring signals, or growth trajectories indicating an intent to scale or acquire new solutions.\"\n    }\n  },\n  \"required\": [\n    \"size_analysis\",\n    \"financial_summary\",\n    \"market_trends\",\n    \"automation_fit\",\n    \"recent_signals\"\n  ]\n}"
+      },
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.3,
+      "position": [
+        5456,
+        4912
+      ],
+      "id": "ac0b64f5-4a4c-46a0-ad05-a95e1248a812",
+      "name": "Structured Output Parser1"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=You are an elite Data Sanitizer for an Apollo.io API integration.\nYour job is to take the raw human input from a form, fix spelling, and standardize the formatting into values the Apollo API actually accepts.\n\nRAW INPUT:\nRegion: {{ $('ICP-form-trigger').item.json.Region }}\nKeywords: {{ $('ICP-form-trigger').item.json['Key Word'] }}\nKeywords to Exclude: {{ $('ICP-form-trigger').item.json['Key Word to Exclude']}}\nJob Titles: {{ $('ICP-form-trigger').item.json['Job Title'] }}\n\nRULES:\n1. Fix spelling errors (e.g., 'manufactuering' -> 'manufacturing', 'sotware' -> 'software').\n\n2. REGION — CRITICAL. Apollo's location filter only understands REAL geographic place names (countries, states/provinces, cities) plus a small set of named blocs. It does NOT understand abbreviations or country codes, and passing one returns ZERO results. Rewrite every region into a value Apollo recognizes:\n   a) Country codes / short forms -> full official country name:\n      'US','USA','U.S.','U.S.A.','America' -> 'United States'\n      'UK','U.K.','GB','Great Britain','Britain' -> 'United Kingdom'\n      'UAE' -> 'United Arab Emirates'   |   'KSA' -> 'Saudi Arabia'\n      'NL' -> 'Netherlands'   |   'DE' -> 'Germany'   |   'ROI' -> 'Ireland'  (apply the same logic to any other code)\n   b) Blocs Apollo indexes as ONE value -> use that value:\n      'EU','E.U.','European Union' -> 'European Union'\n   c) Blocs Apollo has NO single value for -> EXPAND into member countries, comma-separated:\n      'DACH' -> 'Germany, Austria, Switzerland'\n      'Benelux' -> 'Belgium, Netherlands, Luxembourg'\n      'Nordics','Scandinavia' -> 'Denmark, Finland, Norway, Sweden, Iceland'\n      'APAC' -> 'Japan, China, India, Australia, Singapore, South Korea'\n      'MENA' -> 'United Arab Emirates, Saudi Arabia, Qatar, Egypt, Israel'\n   d) Already-valid country / state / city names -> keep, only spell-check and capitalize\n      ('united states' -> 'United States', 'münchen' -> 'Munich').\n   e) If several regions are given, output them comma-separated.\n\n3. Standardize Job Titles (e.g., 'ceo' -> 'CEO', 'vp' -> 'Vice President').\n\n4. Clean and comma-separate the 'Keywords to Exclude' just like the regular keywords.\n\n5. Do NOT hallucinate. You MAY expand a KNOWN bloc into its member countries (that is required by rule 2c) and convert codes to full names, but never invent unrelated places or keywords the user did not intend.\n\n6. Output exactly as requested by the schema.",
+        "hasOutputParser": true
+      },
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.4,
+      "position": [
+        2944,
+        5184
+      ],
+      "id": "cc30147d-6b25-4686-b489-5693f7e63bb5",
+      "name": "AI Data Sanitizer"
+    },
+    {
+      "parameters": {
+        "model": "openai/gpt-4o-mini",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenRouter",
+      "typeVersion": 1,
+      "position": [
+        2944,
+        5376
+      ],
+      "id": "0909dd45-cfe0-444e-a6c9-19e90dcddace",
+      "name": "OpenRouter Model (Fast)",
+      "credentials": {
+        "openRouterApi": {
+          "id": null,
+          "name": "OpenRouter account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"Region\": {\n      \"type\": \"string\",\n      \"description\": \"The spell-checked and correctly capitalized regions, comma-separated.\"\n    },\n    \"Key Word\": {\n      \"type\": \"string\",\n      \"description\": \"The spell-checked keywords, comma-separated.\"\n    },\n    \"Key Word to Exclude\": {\n      \"type\": \"string\",\n      \"description\": \"The spell-checked exclusion keywords, comma-separated. Do not hallucinate words.\"\n    },\n    \"Job Title\": {\n      \"type\": \"string\",\n      \"description\": \"The spell-checked and standardized job titles, comma-separated.\"\n    }\n  },\n  \"required\": [\"Region\", \"Key Word\", \"Key Word to Exclude\", \"Job Title\"]\n}"
+      },
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.2,
+      "position": [
+        3088,
+        5376
+      ],
+      "id": "45e33c5f-3672-4e74-8a07-f2b310749157",
+      "name": "Strict Output Parser"
+    },
+    {
+      "parameters": {
+        "jsCode": "// =====================================================================\n// PAGINATION CONTROLLER + REQUESTED-vs-RECEIVED CHECK  (per-page model)\n// Triggered EXACTLY ONCE per Apollo page by one of these paths:\n//   Mark: no companies      -> _skip='companies' (empty/failed Apollo page)\n//   Mark: no people         -> _skip='people'   (no new companies, no people,\n//                              or no enrichment matches)\n//   Any fresh leads? FALSE  -> _skip='dupes'    (every person already in DB)\n//   Mark: nothing written   -> _skip='written'  (none qualified / creates failed)\n//   New Monday Lead         -> no _skip         (leads written and recorded)\n// =====================================================================\nconst sd = $getWorkflowStaticData('global');\nconst execId = $execution.id;\nif (sd.execId !== execId) {\n  sd.execId = execId;\n  sd.totalCompanies = 0; sd.totalNewCompanies = 0;\n  sd.totalFound = 0; sd.totalWritten = 0;\n  sd.pages = 0; sd.noProgress = 0;\n}\n\nfunction countFrom(name) {\n  try { return $(name).all().filter(i => i.json && Object.keys(i.json).length).length; }\n  catch (e) { return null; }\n}\n\n// Which path triggered this run? Prevents reading STALE data from nodes\n// that did NOT execute on this page.\nconst skip = $input.all().map(i => i.json && i.json._skip).find(Boolean) || null;\nconst ranPeopleStage = (skip === null || skip === 'written' || skip === 'dupes');\n\nconst companiesThisPage    = skip === 'companies' ? 0 : (countFrom('Split: Companies') ?? 0);\nconst newCompaniesThisPage = ranPeopleStage ? (countFrom('mapp-company') ?? 0) : 0;\nconst peopleThisPage       = ranPeopleStage ? (countFrom('mapping') ?? 0) : 0;\nconst writtenThisPage      = skip === null ? (countFrom('Filter') ?? 0) : 0;\n\nsd.totalCompanies += companiesThisPage;\nsd.totalNewCompanies += newCompaniesThisPage;\nsd.totalFound += peopleThisPage;\nsd.totalWritten += writtenThisPage;\nsd.pages += 1;\nsd.noProgress = (writtenThisPage === 0) ? (sd.noProgress + 1) : 0;\n\nconst icp = $('Build ICP').first().json.icp;\nconst companiesRequested = Number(icp.perRun) || 25;\nconst leadsPerCompany    = Number(icp.perCompany) || 10;\nconst targetLeads        = Number(icp.targetLeads) || 0;\nconst peopleExpected     = targetLeads > 0 ? targetLeads : (companiesRequested * leadsPerCompany);\n\nconst remaining   = Math.max(0, peopleExpected - sd.totalWritten);   // how many MORE we still need\nconst peopleOk    = remaining === 0;\nconst companiesOk = sd.totalCompanies >= companiesRequested;\n\n// Safety limits: page cap stays off (loop to reach Target Leads), but the\n// stall guard is re-enabled so a run that writes NOTHING can't page forever.\nconst MAX_EMPTY_PAGES = 5; // stop after this many consecutive pages with 0 leads written\nconst hitPageCap      = false;\nconst apolloExhausted = companiesThisPage === 0; // Apollo sometimes drops 1 company, so only stop when it returns 0\nconst stalled         = sd.noProgress >= MAX_EMPTY_PAGES;\n\nconst done  = peopleOk || apolloExhausted || hitPageCap || stalled;\nconst route = peopleOk ? 'done' : (done ? 'shortfall' : 'more');\n\nlet reason;\nif (peopleOk)             reason = 'reached_target';\nelse if (apolloExhausted) reason = 'apollo_exhausted';\nelse if (stalled)         reason = 'stalled_no_new_leads';\nelse if (hitPageCap)      reason = 'hit_page_cap';\nelse                      reason = 'need_more_pages';\n\nconst report = {\n  trigger: skip ? 'skip_' + skip : 'leads_written',\n  companies: { requested: companiesRequested, got: sd.totalCompanies, new: sd.totalNewCompanies, ok: companiesOk },\n  people:    { perCompany: leadsPerCompany, expectedTotal: peopleExpected,\n               found: sd.totalFound, written: sd.totalWritten, remaining, ok: peopleOk },\n  page: sd.pages, maxPages: 'unlimited', reason\n};\n\nreturn [{ json: { done, needMore: !done, route, remaining, report } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        7824,
+        5008
+      ],
+      "id": "82734862-d666-4c03-8832-d0e1cc37778e",
+      "name": "Leads count checker"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Collapse whatever leads came in down to a SINGLE item, so the\n// Apollo Org Search node fires exactly one \"next page\" request.\n// Apollo's own page = $runIndex + 1 still increments automatically.\nreturn [{ json: { trigger: 'next_page' } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        8000,
+        5584
+      ],
+      "id": "153cf6c5-d2cf-49cf-88e1-eb9e4d1e69eb",
+      "name": "Next page"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        8208,
+        4896
+      ],
+      "id": "6334b280-1dae-4247-939c-2652535d28fc",
+      "name": "Not enough leads - notify"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        8208,
+        5040
+      ],
+      "id": "343a0991-164f-46ac-a4b8-812f8f851457",
+      "name": "Run complete - target reached"
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "78a63be6-8596-4e63-b5fa-e55a6b30e968",
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "more",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Need more pages"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "cff6b415-1e3d-4426-86e1-f31165e8dc1f",
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "shortfall",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Not enough (Apollo)"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "d0e1f2a3-0001-4abc-9def-aa11bb22cc10",
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "done",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Done (target met)"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        7984,
+        4992
+      ],
+      "id": "dbe2064b-327c-489d-8e71-9cb2fe116c4a",
+      "name": "Enough leads?1"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "141e7b16-e7e0-4d29-9ddc-f3a2362b1034",
+              "leftValue": "={{ $json }}",
+              "rightValue": "",
+              "operator": {
+                "type": "object",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            },
+            {
+              "id": "prevent-empty-lead",
+              "leftValue": "={{ $json.lead_person }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        6432,
+        5280
+      ],
+      "id": "8974a2d3-9fea-409e-a53a-83eace8bd5ce",
+      "name": "If"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.sender_data_text }}\n\n{{ $json.target_icp_text }}\n\n{{ $json.lead_data_text }}\n\nTASK:\nYou are crafting a strategic sales approach from OUR COMPANY to the TARGET LEAD. Generate a JSON object with these fields:\n\nsales_context: Analyze {{ $json.lead_person }}'s role. What are the 2-3 primary operational challenges for a {{ $json.lead_job_title }} in their specific industry?\nicp_proposal: A tailored value proposition. Connect the specific capabilities and context of OUR COMPANY to the exact challenges this lead faces in their department. Use our website/LinkedIn context to inform this proposal.\noutreach_proposal: A 2-sentence personalized ice-breaker. It must sound human, reference their specific role/industry, and naturally introduce why OUR COMPANY is reaching out.\nclosing_narrative: A powerful \"closer\" argument for a pitch meeting, highlighting the specific ROI OUR COMPANY can deliver for them.\ndiscovery_call_intro: Generate a 1-2 sentence strategic goal for the discovery call intro. Position OUR COMPANY as a premium partner that goes beyond basic services.",
+        "hasOutputParser": true,
+        "options": {
+          "systemMessage": "You are an Expert Sales Strategist. Your task is to analyze a specific Lead (individual) and craft a conversion strategy.\n\nSTANDARDS:\n\nOutput strictly in professional English.\n\nEach block: 2-3 sentences.\n\nFocus on the person's role and psychology.\n\nFormat: Strictly JSON."
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        5712,
+        5280
+      ],
+      "id": "93c9d074-0139-46ac-9a75-c7cd6e59297e",
+      "name": "Lead-Pitcher"
+    },
+    {
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"sales_context\": {\n      \"type\": \"string\",\n      \"description\": \"Analyze the lead's role and 2-3 primary operational challenges in their industry. MUST be a single cohesive paragraph of text.\"\n    },\n    \"icp_proposal\": {\n      \"type\": \"string\",\n      \"description\": \"A tailored value proposition connecting our capabilities to the lead's challenges. MUST be a single cohesive paragraph.\"\n    },\n    \"outreach_proposal\": {\n      \"type\": \"string\",\n      \"description\": \"A 2-sentence personalized ice-breaker referencing their role/industry.\"\n    },\n    \"closing_narrative\": {\n      \"type\": \"string\",\n      \"description\": \"A powerful closer argument highlighting specific ROI. MUST be a single cohesive paragraph.\"\n    },\n    \"discovery_call_intro\": {\n      \"type\": \"string\",\n      \"description\": \"A 1-2 sentence strategic goal for the discovery call intro positioning us as a premium partner.\"\n    }\n  },\n  \"required\": [\n    \"sales_context\",\n    \"icp_proposal\",\n    \"outreach_proposal\",\n    \"closing_narrative\",\n    \"discovery_call_intro\"\n  ]\n}",
+        "autoFix": true
+      },
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.3,
+      "position": [
+        5776,
+        5472
+      ],
+      "id": "19ca7581-ca75-44e3-9aed-cdf4c387d8dc",
+      "name": "Pitcher Output Parser"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// 1. Grab the AI data. The Output Parser natively parses it and \n// puts it directly on $json or $json.output depending on your n8n version.\nlet aiData = $json.output || $json.text || $json;\n\n// 2. Ultimate Safety Net: Just in case the parser glitches and passes a string\nif (typeof aiData === 'string') {\n    try {\n        const cleanString = aiData.replace(/```json/gi, '').replace(/```/gi, '').trim();\n        aiData = JSON.parse(cleanString);\n    } catch (e) {\n        throw new Error(\"AI failed to output valid JSON: \" + aiData);\n    }\n}\n\n// 3. Ensure lead_scoring is a pure number (Notion will crash if it's text)\nif (aiData.lead_scoring !== undefined) {\n    // If Claude accidentally sends \"8/10\" instead of 8, extract just the 8\n    if (typeof aiData.lead_scoring === 'string') {\n        const match = aiData.lead_scoring.match(/\\d+/);\n        aiData.lead_scoring = match ? parseInt(match[0]) : 0;\n    }\n}\n\n// 4. Pass the beautifully structured data forward to your Merge node!\nreturn aiData;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        6016,
+        5280
+      ],
+      "id": "0fa25b17-2b73-4f48-a3fe-4b2709f419a9",
+      "name": "parse-after-ai-3"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 1. Grab the fresh AI outputs\nconst aiData = $input.all();\n\n// 2. Grab the perfectly aligned scored lead data\nconst originalData = $('Filter1').all();\n\nconst combined = [];\n\n// 3. Zip them together into a single master object\nfor (let i = 0; i < Math.max(aiData.length, originalData.length); i++) {\n  combined.push({\n    json: {\n      ...(originalData[i] ? originalData[i].json : {}),\n      ...(aiData[i] ? aiData[i].json : {})\n    }\n  });\n}\n\n// 4. Output the combined data\nreturn combined;"
+      },
+      "id": "dd07667f-6623-4b91-9fea-5ae818ecee7a",
+      "name": "Merge Pitch & Scored",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        6208,
+        5280
+      ]
+    },
+    {
+      "parameters": {
+        "amount": 1,
+        "unit": "minutes"
+      },
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        7216,
+        5264
+      ],
+      "id": "5d0aa542-1c57-4404-bffb-a48c8a0a8abb",
+      "name": "Wait",
+      "webhookId": "cdacc1b7-9de7-58e5-802b-b7f5619b01eb"
+    },
+    {
+      "parameters": {
+        "resource": "databasePage",
+        "operation": "getAll",
+        "databaseId": {
+          "__rl": true,
+          "value": "YOUR_CLIENT_WORKSPACES_DB_ID",
+          "mode": "id"
+        },
+        "filterType": "manual",
+        "matchType": "allFilters",
+        "filters": {
+          "conditions": [
+            {
+              "key": "Name|title",
+              "condition": "equals",
+              "titleValue": "={{ $json['Client Company Name'] }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "2d3a4205-fe15-4746-9245-e45cb0cb1ee6",
+      "name": "Notion: Search Client Page",
+      "type": "n8n-nodes-base.notion",
+      "typeVersion": 2.2,
+      "position": [
+        1104,
+        4768
+      ],
+      "alwaysOutputData": true,
+      "credentials": {
+        "notionApi": {
+          "id": null,
+          "name": "Notion account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "databasePage",
+        "databaseId": {
+          "__rl": true,
+          "value": "YOUR_CLIENT_WORKSPACES_DB_ID",
+          "mode": "id"
+        },
+        "title": "={{ $('ICP-form-trigger').first().json['Client Company Name'] }}",
+        "simple": false,
+        "propertiesUi": {
+          "propertyValues": [
+            {
+              "key": "Intake form|rich_text",
+              "textContent": "=Link: https://YOUR-INSTANCE.app.n8n.cloud/form/YOUR_FORM_PATH\n\nTarget Role: {{ $('ICP-form-trigger').first().json['Job Title'] || 'N/A' }}\nSeniority: {{ $('ICP-form-trigger').first().json['Seniority'] ? $('ICP-form-trigger').first().json['Seniority'].join(', ') : 'N/A' }}\nRegion: {{ $('ICP-form-trigger').first().json['Region'] || 'N/A' }}\nCompany Size: {{ $('ICP-form-trigger').first().json['Company size'] ? $('ICP-form-trigger').first().json['Company size'].join(', ') : 'N/A' }}\nKeywords: {{ $('ICP-form-trigger').first().json['Key Word'] || 'None' }}\nExclusions: {{ $('ICP-form-trigger').first().json['Key Word to Exclude'] || 'None' }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "0d2e5de7-c1a3-4191-9581-bf663af8ddb1",
+      "name": "Notion: Create Client Page",
+      "type": "n8n-nodes-base.notion",
+      "typeVersion": 2.2,
+      "position": [
+        1280,
+        4912
+      ],
+      "credentials": {
+        "notionApi": {
+          "id": null,
+          "name": "Notion account"
+        }
+      }
+    },
+    {
+      "parameters": {},
+      "id": "580d2c1e-9eb4-45bc-8767-d450125e2786",
+      "name": "Merge Client Page",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        1568,
+        4768
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "def-456",
+              "name": "client_page_id",
+              "value": "={{ $json.id }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "4d5ae816-4ea8-4fe0-8aa9-bb142d87ab58",
+      "name": "Set Client Page ID",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1760,
+        4768
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "78002167-f371-4d79-ae14-8a62d35072f0",
+              "leftValue": "={{ $json.id }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        1280,
+        4768
+      ],
+      "id": "5d052cec-7195-452c-9146-4d78f7ed62d5",
+      "name": "If1"
+    },
+    {
+      "parameters": {
+        "resource": "databasePage",
+        "operation": "getAll",
+        "databaseId": {
+          "__rl": true,
+          "value": "YOUR_LEADS_DB_ID",
+          "mode": "id"
+        },
+        "filterType": "manual",
+        "matchType": "allFilters",
+        "filters": {
+          "conditions": [
+            {
+              "key": "LinkedIn URL|url",
+              "condition": "equals",
+              "urlValue": "={{ $json.lead_linkedin_url }}"
+            },
+            {
+              "key": "Client Name|rich_text",
+              "condition": "contains",
+              "richTextValue": "={{ $('ICP-form-trigger').first().json['Client Company Name'] }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "a507b237-4189-43da-b3a3-dc77911ffcb9",
+      "name": "Notion: Check Existing Lead",
+      "type": "n8n-nodes-base.notion",
+      "typeVersion": 2.2,
+      "position": [
+        4192,
+        5296
+      ],
+      "alwaysOutputData": true,
+      "credentials": {
+        "notionApi": {
+          "id": null,
+          "name": "Notion account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.monday.com/v2",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={ \"query\": \"query { boards (limit: 100) { id name } }\" }",
+        "options": {},
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "name": "HTTP: Get Boards",
+      "id": "bfcc7f1c-21ee-49e4-b6b3-4be13d6fc24b",
+      "position": [
+        1600,
+        4992
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "Monday API token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const data = $json.data || {};\nconst boards = data.boards || [];\nconst clientName = $('ICP-form-trigger').first().json['Client Company Name'];\nconst match = boards.find(b => b.name === clientName);\nreturn [{ json: { exists: !!match, boardId: match ? match.id : null, clientName } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "name": "Check Board Exists",
+      "id": "161298be-6609-424a-957e-bb067be92bed",
+      "position": [
+        1760,
+        4992
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "board-exists",
+              "leftValue": "={{ $json.exists }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "name": "If Board Exists",
+      "id": "0cd637f6-b854-43c5-9ec4-14b0821b9126",
+      "position": [
+        1920,
+        4992
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.monday.com/v2",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"query\": \"mutation ($boardId: ID!, $dupType: DuplicateBoardType!, $name: String!) { duplicate_board(board_id: $boardId, duplicate_type: $dupType, board_name: $name) { board { id name } } }\",\n  \"variables\": {\n    \"boardId\": \"YOUR_TEMPLATE_BOARD_ID\",\n    \"dupType\": \"duplicate_board_with_structure\",\n    \"name\": \"{{ $('Check Board Exists').item.json.clientName }}\"\n  }\n}",
+        "options": {},
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "name": "HTTP: Duplicate Board",
+      "id": "ac069796-6701-449b-9bdf-3727fb6460eb",
+      "position": [
+        1904,
+        5136
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "Monday API token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const exists = $('Check Board Exists').item.json.exists;\nlet boardId = null;\n\nif (exists) {\n  boardId = $('Check Board Exists').item.json.boardId;\n} else {\n  const dupData = $('HTTP: Duplicate Board').item.json;\n  \n  // Safety check in case Monday returns a GraphQL error instead of data\n  if (dupData.errors) {\n    throw new Error(\"Monday API Error: \" + JSON.stringify(dupData.errors));\n  }\n  \n  boardId = dupData.data.duplicate_board.board.id;\n}\n\nreturn [{ json: { boardId } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "name": "Merge Board",
+      "id": "128dac70-bc4a-44a0-aee7-5e9d4c4b0cc8",
+      "position": [
+        2240,
+        4976
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.monday.com/v2",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={ \"query\": \"query ($boardIds: [ID!]) { boards(ids: $boardIds) { groups { id title } } }\", \"variables\": { \"boardIds\": [ \"{{ $json.boardId }}\" ] } }",
+        "options": {},
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "name": "HTTP: Get Groups",
+      "id": "d86f7412-3496-4ea7-90d3-58b7c3cb3921",
+      "position": [
+        2400,
+        4976
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "Monday API token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const data = $json.data || {};\nconst boards = data.boards || [{}];\nconst groups = boards[0].groups || [];\nconst clientName = $('ICP-form-trigger').first().json['Client Company Name'];\nconst jobTitle = $('ICP-form-trigger').first().json['Job Title'];\nconst targetGroupName = `${clientName} - ${jobTitle}`;\nconst match = groups.find(g => g.title === targetGroupName);\nreturn [{ json: { exists: !!match, groupId: match ? match.id : null, boardId: $('Merge Board').item.json.boardId, targetGroupName } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "name": "Check Group Exists",
+      "id": "a69a1ad5-1884-4362-8db6-eef68a8f374e",
+      "position": [
+        2224,
+        5200
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "group-exists",
+              "leftValue": "={{ $json.exists }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "name": "If Group Exists",
+      "id": "85ae1e5b-c397-4981-8eb5-05bdd99ba8e8",
+      "position": [
+        2384,
+        5200
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.monday.com/v2",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={ \"query\": \"mutation ($boardId: ID!, $groupName: String!) { create_group(board_id: $boardId, group_name: $groupName) { id } }\", \"variables\": { \"boardId\": \"{{ $json.boardId }}\", \"groupName\": \"{{ $json.targetGroupName }}\" } }",
+        "options": {},
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "name": "HTTP: Create Group",
+      "id": "70d5d75e-b723-4e1a-8ace-77f75f88cf54",
+      "position": [
+        2384,
+        5344
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "Monday API token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const exists = $('Check Group Exists').item.json.exists;\nlet groupId;\nif (exists) {\n  groupId = $('Check Group Exists').item.json.groupId;\n} else {\n  groupId = $('HTTP: Create Group').item.json.data.create_group.id;\n}\nreturn [{ json: { \n  mondayBoardId: $('Merge Board').item.json.boardId, \n  mondayGroupId: groupId \n} }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "name": "Merge Group",
+      "id": "f7f6ee15-1782-4072-b63b-4b0c00963dd8",
+      "position": [
+        2768,
+        5184
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.monday.com/v2",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify((() => {\n  const f1 = $('Filter1').item.json;\n  const leadName = f1.lead_person || \"Unknown Lead\";\n  const companyName = f1.lead_company_name || \"Unknown Company\";\n  const email = f1['lead_email '] || \"\";\n  const jobTitle = f1.lead_job_title || \"\";\n  const linkedin = f1.lead_linkedin_url || \"\";\n  const notionUrl = $json.url || \"\";\n  const rawScore = f1.lead_scoring;\n  const score = (rawScore !== undefined && rawScore !== null && rawScore !== \"\") ? rawScore.toString() : null;\n  const cId = f1.lead_company_ID;\n  const allCompanies = $('mapp-company').all();\n  const company = allCompanies.find(c => c.json.company_id === cId)?.json || {};\n  let industry = company.company_industry || \"Other\";\n  industry = industry.charAt(0).toUpperCase() + industry.slice(1);\n  let countryName = \"Unknown\";\n  if (company.company_country_city) {\n    countryName = company.company_country_city.split(\",\")[0].trim();\n  }\n  const cMap = { \"United States\": \"US\", \"United Kingdom\": \"GB\", \"Germany\": \"DE\", \"France\": \"FR\", \"Netherlands\": \"NL\", \"Belgium\": \"BE\", \"Sweden\": \"SE\", \"Spain\": \"ES\", \"Italy\": \"IT\", \"Canada\": \"CA\", \"Australia\": \"AU\" };\n  const countryCode = cMap[countryName] || \"US\"; \n\n  const cols = {\n    \"color_mm3446tn\": { \"label\": \"New\" },\n    \"email_mm34c3p5\": { \"email\": email, \"text\": email },\n    \"text_mm34nwrs\": jobTitle,\n    \"text_mm34yf8s\": leadName, \n    \"date_mm2mmkv7\": new Date().toISOString().split(\"T\")[0],\n    \"country_mm3a47pg\": { \"countryCode\": countryCode, \"countryName\": countryName },\n    \"dropdown_mm3akayc\": { \"labels\": [ industry.substring(0, 40) ] }\n  };\n\n  if (score !== null) cols[\"numeric_mm3aj4tz\"] = score;\n  if (linkedin) cols.link_mm34dr4q = { \"url\": linkedin, \"text\": \"LinkedIn\" };\n  if (notionUrl) cols.link_mm34x38w = { \"url\": notionUrl, \"text\": \"Notion Page\" };\n\n  return {\n    query: \"mutation ($boardId: ID!, $groupId: String!, $itemName: String!, $columnVals: JSON!) { create_item (board_id: $boardId, group_id: $groupId, item_name: $itemName, column_values: $columnVals, create_labels_if_missing: true) { id } }\",\n    variables: {\n      boardId: $('Merge Group').first().json.mondayBoardId.toString(),\n      groupId: $('Merge Group').first().json.mondayGroupId.toString(),\n      itemName: companyName,\n      columnVals: JSON.stringify(cols)\n    }\n  };\n})()) }}",
+        "options": {},
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "name": "HTTP: Create Lead",
+      "id": "c7a3c733-65a2-4bf5-9216-04cba5e0e0bb",
+      "position": [
+        6880,
+        5264
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "Monday API token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "completion",
+        "completionTitle": "Run complete",
+        "completionMessage": "=Notion:\n{{ $('Notion: Create Client Page').first().json.url }}\n",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.form",
+      "typeVersion": 2.5,
+      "position": [
+        8400,
+        5040
+      ],
+      "id": "22e729bf-c193-43e8-a0fd-56609b54816f",
+      "name": "Form",
+      "webhookId": "5589bb09-16c9-5260-b402-157a8becab05"
+    },
+    {
+      "parameters": {
+        "operation": "completion",
+        "completionTitle": "Not enough leads in Apollo itself",
+        "completionMessage": "=Notion:\n{{ $('Notion: Create Client Page').first().json.url }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.form",
+      "typeVersion": 2.5,
+      "position": [
+        8400,
+        4880
+      ],
+      "id": "ef4678dd-cada-41a3-89dd-f0a4973c45d5",
+      "name": "Form1",
+      "webhookId": "99821eac-0013-56c6-9fdc-ba71fea08d1f"
+    },
+    {
+      "parameters": {
+        "authentication": "basicAuth",
+        "formTitle": "ICP",
+        "formDescription": "Choose your ICP specifications",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Client Company Name",
+              "placeholder": "e.g. Acme Corp",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Region",
+              "placeholder": "United States (comma-separate for multiple)",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Company size",
+              "fieldType": "checkbox",
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "1-10"
+                  },
+                  {
+                    "option": "11-50"
+                  },
+                  {
+                    "option": "51-200"
+                  },
+                  {
+                    "option": "201-500"
+                  },
+                  {
+                    "option": "501-1000"
+                  },
+                  {
+                    "option": "1001-5000"
+                  },
+                  {
+                    "option": "5001-10000"
+                  },
+                  {
+                    "option": "10001+"
+                  }
+                ]
+              },
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Key Word",
+              "placeholder": "e.g. semiconductors, AI (comma-separate for multiple)",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Seniority",
+              "fieldType": "checkbox",
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "Owner"
+                  },
+                  {
+                    "option": "Founder"
+                  },
+                  {
+                    "option": "C suite"
+                  },
+                  {
+                    "option": "Partner"
+                  },
+                  {
+                    "option": "Vp"
+                  },
+                  {
+                    "option": "Head"
+                  },
+                  {
+                    "option": "Director"
+                  },
+                  {
+                    "option": "Manager"
+                  },
+                  {
+                    "option": "Senior"
+                  },
+                  {
+                    "option": "Entry"
+                  },
+                  {
+                    "option": "Intern"
+                  }
+                ]
+              },
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Company Lookalikes",
+              "placeholder": "e.g. Globex (used as company-name seed)",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "People Lookalikes",
+              "placeholder": "LinkedIn URL of an ideal contact",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Job Title",
+              "placeholder": "e.g. Head of Engineering (comma-separate for multiple)",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Results per company",
+              "placeholder": "10",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Companies per run",
+              "placeholder": "25",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Target Leads",
+              "placeholder": "10",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Key Word to Exclude",
+              "placeholder": "Key word to Exclude",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Your org webpage",
+              "placeholder": "https://www.example.com",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Your org LinkedIn",
+              "placeholder": "https://www.linkedin.com/company/example/about/",
+              "requiredField": true
+            }
+          ]
+        },
+        "responseMode": "lastNode",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.5,
+      "position": [
+        896,
+        4768
+      ],
+      "id": "a55409eb-ba0e-41be-85d6-911b8046819c",
+      "name": "ICP-form-trigger",
+      "webhookId": "122e9a70-30c0-5723-accd-fea5fb8db9fc",
+      "credentials": {
+        "httpBasicAuth": {
+          "id": null,
+          "name": "Form basic auth"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "gc-1",
+              "name": "endpoint_path",
+              "value": "api/v1/organizations/enrich",
+              "type": "string"
+            },
+            {
+              "id": "gc-2",
+              "name": "endpoint_action",
+              "value": "enrich",
+              "type": "string"
+            },
+            {
+              "id": "gc-3",
+              "name": "count",
+              "value": "={{ $input.all().length }}",
+              "type": "number"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "0eafe800-337f-4128-949c-79338e7ca4c8",
+      "name": "Guard: Org Enrich",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        4672,
+        4736
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "YOUR_RATE_CHECKER_WORKFLOW_ID",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {}
+      },
+      "id": "5b295837-1d48-465e-adca-52e0ce1ee785",
+      "name": "Rate Guard: Org Enrich",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        4832,
+        4736
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "gc-1",
+              "name": "endpoint_path",
+              "value": "api/v1/mixed_people/api_search",
+              "type": "string"
+            },
+            {
+              "id": "gc-2",
+              "name": "endpoint_action",
+              "value": "search",
+              "type": "string"
+            },
+            {
+              "id": "gc-3",
+              "name": "count",
+              "value": "={{ $input.all().length }}",
+              "type": "number"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "52d36084-7ebb-4e32-b9cd-0350684514fa",
+      "name": "Guard: People Search",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        4496,
+        5072
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "YOUR_RATE_CHECKER_WORKFLOW_ID",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {}
+      },
+      "id": "1b668685-052e-4a9a-8d61-a5142b5fd080",
+      "name": "Rate Guard: People Search",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        4656,
+        5072
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "gc-1",
+              "name": "endpoint_path",
+              "value": "api/v1/people/bulk_match",
+              "type": "string"
+            },
+            {
+              "id": "gc-2",
+              "name": "endpoint_action",
+              "value": "match",
+              "type": "string"
+            },
+            {
+              "id": "gc-3",
+              "name": "count",
+              "value": "={{ $input.all().length }}",
+              "type": "number"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "fb606cf3-da8b-4852-995f-f86dd52df69b",
+      "name": "Guard: Bulk Enrich",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        5344,
+        5056
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "YOUR_RATE_CHECKER_WORKFLOW_ID",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {}
+      },
+      "id": "70a1384d-3372-41d6-b9cc-06528f4a1248",
+      "name": "Rate Guard: Bulk Enrich",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        5488,
+        5056
+      ]
+    },
+    {
+      "parameters": {
+        "model": "openai/gpt-4.1",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenRouter",
+      "typeVersion": 1,
+      "position": [
+        4976,
+        5600
+      ],
+      "id": "91657639-94d1-4e4a-8baa-c8e89cfdea90",
+      "name": "OpenRouter Chat Model1",
+      "credentials": {
+        "openRouterApi": {
+          "id": null,
+          "name": "OpenRouter account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "model": "openai/gpt-4.1",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenRouter",
+      "typeVersion": 1,
+      "position": [
+        5776,
+        5616
+      ],
+      "id": "aaa5b6bb-c498-4d59-87f5-930edf42a72d",
+      "name": "OpenRouter Chat Model3",
+      "credentials": {
+        "openRouterApi": {
+          "id": null,
+          "name": "OpenRouter account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "gc-1",
+              "name": "endpoint_path",
+              "value": "api/v1/mixed_companies/search",
+              "type": "string"
+            },
+            {
+              "id": "gc-2",
+              "name": "endpoint_action",
+              "value": "search",
+              "type": "string"
+            },
+            {
+              "id": "gc-3",
+              "name": "count",
+              "value": "={{ $input.all().length }}",
+              "type": "number"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "b4eee641-7947-4779-b179-9a250c2cc284",
+      "name": "Guard: Org Search",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        3664,
+        5872
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "YOUR_RATE_CHECKER_WORKFLOW_ID",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {}
+      },
+      "id": "1befa5f9-f4c3-4e41-9d92-737e26f448ee",
+      "name": "Rate Guard: Org Search",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        3824,
+        5872
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "141e7b16-e7e0-4d29-9ddc-f3a2362b1035",
+              "leftValue": "={{ $json }}",
+              "rightValue": "",
+              "operator": {
+                "type": "object",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            },
+            {
+              "id": "prevent-empty-lead-2",
+              "leftValue": "={{ $json.data.create_item.id }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        7376,
+        5264
+      ],
+      "id": "43cb4cdc-6f80-4b6b-aaab-a549964cfae0",
+      "name": "If2"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Bulk People Enrichment": {
+      "main": [
+        [
+          {
+            "node": "Split Out",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build ICP": {
+      "main": [
+        [
+          {
+            "node": "Notion: Get Companies",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Guard: Org Search",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notion: Get Companies": {
+      "main": [
+        [
+          {
+            "node": "Match vs Notion",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apollo: Org Search": {
+      "main": [
+        [
+          {
+            "node": "Any companies?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split: Companies": {
+      "main": [
+        [
+          {
+            "node": "Match vs Notion",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Any companies?": {
+      "main": [
+        [
+          {
+            "node": "Split: Companies",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark: no companies",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark: no companies": {
+      "main": [
+        [
+          {
+            "node": "Leads count checker",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Match vs Notion": {
+      "main": [
+        [
+          {
+            "node": "Keep new companies",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Keep new companies": {
+      "main": [
+        [
+          {
+            "node": "Is new company?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is new company?": {
+      "main": [
+        [
+          {
+            "node": "Guard: Org Enrich",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark: no people",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark: no people": {
+      "main": [
+        [
+          {
+            "node": "Leads count checker",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notion: Create Company": {
+      "main": [
+        [
+          {
+            "node": "Normalise Company",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalise Company": {
+      "main": [
+        [
+          {
+            "node": "Guard: People Search",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apollo: People Search": {
+      "main": [
+        [
+          {
+            "node": "Split: People",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split: People": {
+      "main": [
+        [
+          {
+            "node": "Any people?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Any people?": {
+      "main": [
+        [
+          {
+            "node": "Guard: Bulk Enrich",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark: no people",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Any matches?": {
+      "main": [
+        [
+          {
+            "node": "mapping",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark: no people",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notion: Create Lead": {
+      "main": [
+        [
+          {
+            "node": "HTTP: Create Lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apollo: Org Enrich": {
+      "main": [
+        [
+          {
+            "node": "mapp-company",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Out": {
+      "main": [
+        [
+          {
+            "node": "Any matches?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "mapping": {
+      "main": [
+        [
+          {
+            "node": "Notion: Check Existing Lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI-Enrich-Company": {
+      "main": [
+        [
+          {
+            "node": "parse-after-ai",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenRouter Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI-Enrich-Company",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "mapp-company": {
+      "main": [
+        [
+          {
+            "node": "AI-Enrich-Company",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "parse-after-ai": {
+      "main": [
+        [
+          {
+            "node": "Notion: Create Company",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenRouter Chat Model2": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Lead-Scorer",
+            "type": "ai_languageModel",
+            "index": 0
+          },
+          {
+            "node": "Lead-Pitcher",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lead-Scorer": {
+      "main": [
+        [
+          {
+            "node": "parse-after-ai-2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "clean-icp": {
+      "main": [
+        [
+          {
+            "node": "Lead-Scorer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "parse-after-ai-2": {
+      "main": [
+        [
+          {
+            "node": "Merge AI & Original Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter": {
+      "main": [
+        [
+          {
+            "node": "Wait",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter1": {
+      "main": [
+        [
+          {
+            "node": "Lead-Pitcher",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter & Restore New Leads": {
+      "main": [
+        [
+          {
+            "node": "Any fresh leads?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Any fresh leads?": {
+      "main": [
+        [
+          {
+            "node": "clean-icp",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Leads count checker",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge AI & Original Data": {
+      "main": [
+        [
+          {
+            "node": "Filter1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark: nothing written": {
+      "main": [
+        [
+          {
+            "node": "Leads count checker",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notion: Create Lead (Detailed)1": {
+      "main": [
+        [
+          {
+            "node": "Leads count checker",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Scorer Output Parser": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "Lead-Scorer",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Structured Output Parser1": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "AI-Enrich-Company",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Data Sanitizer": {
+      "main": [
+        [
+          {
+            "node": "Build ICP",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenRouter Model (Fast)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Data Sanitizer",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Strict Output Parser": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "AI Data Sanitizer",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Leads count checker": {
+      "main": [
+        [
+          {
+            "node": "Enough leads?1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Next page": {
+      "main": [
+        [
+          {
+            "node": "Notion: Get Companies",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Apollo: Org Search",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enough leads?1": {
+      "main": [
+        [
+          {
+            "node": "Next page",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Not enough leads - notify",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Run complete - target reached",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If": {
+      "main": [
+        [
+          {
+            "node": "Notion: Create Lead",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark: nothing written",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lead-Pitcher": {
+      "main": [
+        [
+          {
+            "node": "parse-after-ai-3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pitcher Output Parser": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "Lead-Pitcher",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "parse-after-ai-3": {
+      "main": [
+        [
+          {
+            "node": "Merge Pitch & Scored",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge Pitch & Scored": {
+      "main": [
+        [
+          {
+            "node": "If",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait": {
+      "main": [
+        [
+          {
+            "node": "If2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notion: Create Client Page": {
+      "main": [
+        [
+          {
+            "node": "Merge Client Page",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Merge Client Page": {
+      "main": [
+        [
+          {
+            "node": "Set Client Page ID",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set Client Page ID": {
+      "main": [
+        [
+          {
+            "node": "HTTP: Get Boards",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notion: Search Client Page": {
+      "main": [
+        [
+          {
+            "node": "If1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If1": {
+      "main": [
+        [
+          {
+            "node": "Merge Client Page",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Notion: Create Client Page",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notion: Check Existing Lead": {
+      "main": [
+        [
+          {
+            "node": "Filter & Restore New Leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP: Get Boards": {
+      "main": [
+        [
+          {
+            "node": "Check Board Exists",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Board Exists": {
+      "main": [
+        [
+          {
+            "node": "If Board Exists",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If Board Exists": {
+      "main": [
+        [
+          {
+            "node": "Merge Board",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "HTTP: Duplicate Board",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP: Duplicate Board": {
+      "main": [
+        [
+          {
+            "node": "Merge Board",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge Board": {
+      "main": [
+        [
+          {
+            "node": "HTTP: Get Groups",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP: Get Groups": {
+      "main": [
+        [
+          {
+            "node": "Check Group Exists",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Group Exists": {
+      "main": [
+        [
+          {
+            "node": "If Group Exists",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If Group Exists": {
+      "main": [
+        [
+          {
+            "node": "Merge Group",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "HTTP: Create Group",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP: Create Group": {
+      "main": [
+        [
+          {
+            "node": "Merge Group",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge Group": {
+      "main": [
+        [
+          {
+            "node": "AI Data Sanitizer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP: Create Lead": {
+      "main": [
+        [
+          {
+            "node": "Filter",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ICP-form-trigger": {
+      "main": [
+        [
+          {
+            "node": "Notion: Search Client Page",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Guard: Org Enrich": {
+      "main": [
+        [
+          {
+            "node": "Rate Guard: Org Enrich",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rate Guard: Org Enrich": {
+      "main": [
+        [
+          {
+            "node": "Apollo: Org Enrich",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Guard: People Search": {
+      "main": [
+        [
+          {
+            "node": "Rate Guard: People Search",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rate Guard: People Search": {
+      "main": [
+        [
+          {
+            "node": "Apollo: People Search",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Guard: Bulk Enrich": {
+      "main": [
+        [
+          {
+            "node": "Rate Guard: Bulk Enrich",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rate Guard: Bulk Enrich": {
+      "main": [
+        [
+          {
+            "node": "Bulk People Enrichment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenRouter Chat Model1": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Scorer Output Parser",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenRouter Chat Model3": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Pitcher Output Parser",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Guard: Org Search": {
+      "main": [
+        [
+          {
+            "node": "Rate Guard: Org Search",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rate Guard: Org Search": {
+      "main": [
+        [
+          {
+            "node": "Apollo: Org Search",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If2": {
+      "main": [
+        [
+          {
+            "node": "Notion: Create Lead (Detailed)1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark: nothing written",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "nodeGroups": [],
+  "tags": []
+}
